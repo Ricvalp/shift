@@ -1,0 +1,5 @@
+-r requirements.txt
+zarr==2.18.7
+numcodecs==0.15.1
+shapely==2.0.7
+pymunk==6.4.0

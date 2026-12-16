@@ -1,0 +1,32 @@
+{
+  "source": "https://diffusion-policy.cs.columbia.edu/data/training/pusht.zip",
+  "export": "pusht_cchi_v7_replay.zarr",
+  "episodes": 206,
+  "train_count": 165,
+  "split_seed": 0,
+  "selection_seed": 137,
+  "reset_seed_offset": 0,
+  "native_legacy_without_match": true,
+  "H": 16,
+  "K": 4,
+  "min_windows": 8,
+  "phase": {
+    "push_contacts": 3,
+    "push_min_px": 0.5,
+    "rotation_rad": 0.1,
+    "alignment_coverage": 0.65
+  },
+  "tolerance": {
+    "reset_position_px": 0.001,
+    "reset_angle_rad": 0.00001,
+    "timing_px": 0.001,
+    "pusher_px": 0.02,
+    "object_px": 1.0,
+    "angle_rad": 0.01,
+    "coverage": 0.01,
+    "step_px": 1.0,
+    "first_contact_steps": 1,
+    "branch_absolute": 1e-9
+  },
+  "branch_probe_steps": 8
+}

@@ -1,0 +1,21 @@
+{
+  "mode": "main",
+  "scales": [
+    0.0001, 0.00015, 0.00022, 0.00032, 0.00047, 0.00068, 0.001, 0.0015,
+    0.0022, 0.0032, 0.0047, 0.0068, 0.01, 0.015, 0.022, 0.032, 0.04, 0.05
+  ],
+  "refine_scales": [0.0001, 0.001],
+  "waypoint_scales": [0.0001, 0.001, 0.01],
+  "waypoints": [-1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3],
+  "scalar_scales": [0.0001, 0.001, 0.01],
+  "solver": {"rtol": 3e-12, "atol": 1e-18, "newton_ulps": 12, "order": 5},
+  "tighter": {"rtol": 6e-14, "atol": 1e-20, "newton_ulps": 3, "order": 10},
+  "newton_max": 32,
+  "backtracks": 16,
+  "endpoint_atol": 1e-11,
+  "rank_rtol": 1e-11,
+  "pair_linear_rtol": 0.0001,
+  "cell_linear_rtol": 0.00001,
+  "quadrature_rtol": 1e-11,
+  "refine_rtol": 0.00001
+}

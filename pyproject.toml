@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==75.8.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rechunk"
+version = "0.1.0"
+description = "Auditable phase-one corrective chunk experiments"
+requires-python = ">=3.11,<3.13"
+dependencies = ["numpy==1.26.4", "scipy==1.14.1", "matplotlib==3.9.4"]
+
+[project.optional-dependencies]
+train = ["torch==2.7.1"]
+pusht = ["zarr==2.18.7","numcodecs==0.15.1","shapely==2.0.7","pymunk==6.4.0"]
+test = ["pytest==8.3.5"]
+
+[tool.setuptools.packages.find]
+include = ["rechunk*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["scientific_checks",".venv","data","runs","results"]
+
+[tool.ruff]
+line-length = 100

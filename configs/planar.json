@@ -1,0 +1,16 @@
+{
+  "K": 4, "B": 8, "H": 16,
+  "steps": 160, "hold": 8, "dt": 0.05, "disk_radius_m": 0.25, "force_limit": 4.0,
+  "minimum_demo_clearance_m": 0.03, "demo_replay_tol_m": 1e-10,
+  "position_scale_m": 1.0, "force_scale": 1.0,
+  "stage_diagonal_before_dividing_by_B": [1,1,1,1,1,1,1,1,1,1,1,1],
+  "phases": {"approach": 28, "turn": 72},
+  "pulses": [0.25, 0.5, 1.0],
+  "arrival_offset_m": 0.003,
+  "homotopy_grid": [0.0,0.2,0.4,0.6,0.8,1.0],
+  "figure": {"route": "upper", "phase": "approach", "pulse": [0.0,-0.5]},
+  "solver": {"endpoint_tol":1e-6,"rtol":1e-5,"atol":1e-7,"max_step":0.05,
+             "rank_rtol":1e-6,"compatibility_tol":1e-8},
+  "strict": false,
+  "suffix_tolerance": 0.0001, "affine_agreement_tolerance": 0.00001
+}

@@ -1,0 +1,20 @@
+{
+  "K": 4, "H": 16, "B": 8, "bounds": [0.0,512.0], "radius": 15.0, "dt": 0.1,
+  "conditions": ["natural", "assisted"], "seeds": [1,2,3,4,5], "refs": 5,
+  "architecture": {"blocks":6,"width":256,"heads":8,"ff":1024,"encoder":256},
+  "wm_width": 256, "batch": 256, "wm_steps": 20000, "base_steps": 10000,
+  "post_steps": 5000, "multidemo_steps_reserved": 100000, "warmup": 500,
+  "checkpoint": 500, "lr": 0.0003, "weight_decay": 0.0001, "ema": 0.999,
+  "heun": 8, "added_fraction": 0.5, "equal_count": false,
+  "proposals": 1000, "screen": 25, "label_shard": 25, "assist_profile": [1,1,1,1],
+  "assist_radius": 1.0, "collapse_px": 1.0, "error_quantile": 0.99,
+  "max_action_delta": 2.0, "improvement": 0.000001, "min_drift": 1e-8,
+  "ccil_std": 0.1, "ccil_radius": 0.5, "ccil_nfev": 50,
+  "solver": {"endpoint_tol":0.0001,"rtol":0.00001,"atol":1e-7,"max_step":0.05,
+             "rank_rtol":1e-6,"compatibility_tol":1e-8},
+  "strict": false, "fixed_diagnostic": true,
+  "phases": ["approach","contact","push","rotation","alignment"],
+  "grid": [-2,-1,-0.5,0,0.5,1,2], "draws": 5, "eval_shard": 50,
+  "pulse": "constant", "profiles": {"constant":[1,1,1,1],"impulse":[1,1,-1,-1]},
+  "episode_steps": 300, "bootstrap": 10000
+}

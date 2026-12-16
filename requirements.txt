@@ -1,0 +1,6 @@
+# CPython 3.11.11, Linux x86_64. Choose the CPU or cu128 torch index separately.
+numpy==1.26.4
+scipy==1.14.1
+matplotlib==3.9.4
+pytest==8.3.5
+setuptools==75.8.2
