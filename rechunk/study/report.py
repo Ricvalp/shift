@@ -264,7 +264,9 @@ def group_contrasts(groups, arms, counts):
             )
 
 
-def aggregate(m, root, out, through, resume):
+def aggregate(m, root, out, through, resume, *, paper=False):
+    from ..figure_style import export_mode
+
     stages = STAGES[: STAGES.index(through) + 1]
     ids = [r["id"] for stage in stages for r in m["rows"][stage]]
     states = statuses(m, root, "small", needed=set(ids))
@@ -274,12 +276,18 @@ def aggregate(m, root, out, through, resume):
         write_text(path, "\n".join(problems) + "\n")
         raise ValueError(f"{len(problems)} missing/invalid rows, see {path}")
     parents = {k: receipt(root / k, k, "quick")["checksum"] for k in ids}
-    meta = dict(manifest=m["manifest"], through=through, dependencies=versions(), code=code_id())
+    meta = dict(
+        manifest=m["manifest"],
+        through=through,
+        dependencies=versions(),
+        code=code_id(),
+        paper=paper,
+    )
     tag = dict(N_policy=1, N_WM=m["N_WM"], profile=m["profile"], condition_data=m["condition"])
-    with transaction(out, digest([meta, parents]), dict(meta, **tag), parents, resume):
-        import matplotlib
-
-        matplotlib.use("Agg")
+    with (
+        export_mode(paper),
+        transaction(out, digest([meta, parents]), dict(meta, **tag), parents, resume),
+    ):
         from .diagnostics import summarize
 
         summarize(m, root, out, through)

@@ -1,12 +1,15 @@
 """Validation-only calibration of support and open-loop tolerances."""
 
 import copy
+
 import numpy as np
 from scipy.spatial import cKDTree
+
 from ..io import atomic, write_json
-from .coordinates import transitions, errors
+from .coordinates import errors, transitions
 from .models import frozen, rollout
 from .training import dataset, train
+from .training_tracking import log_calibration
 
 
 def support_data(episodes, scale):
@@ -99,9 +102,11 @@ def calibrate(net, scale, train_eps, valid, cfg, out):
     )
 
 
-def world(cfg, out, key, device, ds):
+def world(cfg, out, key, device, ds, *, tracker=None):
     eps = [ds.episode(i) for i in ds.train]
     valid = [ds.episode(i) for i in ds.val]
-    train(cfg, out, key, device, eps, validation=valid)
+    train(cfg, out, key, device, eps, validation=valid, tracker=tracker)
     net, scale = frozen(out / "model.pt", cfg, device, wm=True)
     calibrate(net, scale, eps, valid, cfg, out)
+    if tracker is not None:
+        tracker.send(log_calibration, out / "calibration.json")

@@ -3,10 +3,11 @@
 import argparse
 import os
 import sys
+
 from .io import ROOT, versions
 
 
-def doctor(device="cpu", push=False):
+def doctor(device="cpu", push=False, wandb=False):
     installed = versions()
     print(sys.executable, installed)
     expected = ["requirements.txt"]
@@ -23,6 +24,10 @@ def doctor(device="cpu", push=False):
         print("Reference runtime is Python 3.11.11. Version differences enter run IDs.")
     if missing:
         raise SystemExit(f"Unmet pins: {missing}")
+    if wandb:
+        from .tracking import check_install
+
+        print("W&B SDK", check_install())
     if device == "cuda:0":
         import torch
 
@@ -50,7 +55,10 @@ def doctor(device="cpu", push=False):
 def arguments(p):
     p.add_argument("--device", choices=["cpu", "cuda:0"], default="cpu")
     p.add_argument("--push", action="store_true")
-    p.set_defaults(func=lambda a: doctor(a.device, a.push))
+    p.add_argument(
+        "--wandb", action="store_true", help="Check the optional SDK without starting it"
+    )
+    p.set_defaults(func=lambda a: doctor(a.device, a.push, a.wandb))
 
 
 if __name__ == "__main__":

@@ -10,7 +10,11 @@ Run these commands yourself at the indicated checkpoints. Start from the checkou
 | One reference policy and shared WM | Peano compute jobs | `plans/*.json`, `runs/push/<row_id>` on Peano |
 | Diagnostic and recovery reports | Workstation after retrieval | `results/physical`, `results/labels`, `results/pilot` |
 
-The study uses one training demonstration per policy, privileged training dynamics data and known training starts. The intended WM count is 165. Read [study.md](docs/study.md) for hyperparameters, comparisons, protocols and denominators before freezing. There are no results in this checkout. Numerical accuracy, plots, data compatibility and cluster readiness require the checks below.
+The study uses one training demonstration per policy, privileged training dynamics data and known training starts. The intended WM count is 165. Read [study.md](docs/study.md) for hyperparameters, comparisons, protocols and denominators before freezing. Numerical accuracy, plots, data compatibility and cluster readiness require the checks below.
+
+**Optional W&B tracking** covers the world model, base policy, every distinct post-training model and the aggregate reports. Follow [tracking.md](docs/tracking.md) for the dashboard, recovery and sync commands. Tracking is disabled by default. Local scientific artifacts remain the source of truth.
+
+Use the [ICML 2027 figure guide](results/ICML_FIGURES.md) before preparing artwork. Standard `plot` and `aggregate` commands produce previews. Add `--paper` with a fresh output directory to typeset and verify embedded Type 1 fonts. These reporting commands only read saved inputs. Keep each reviewed study in the private `results/final/` archive. Preserve its full run and report, including rejected attempts, code and exact environment. For learned studies retrieve the complete training and evaluation lineage, including checkpoints, optimizer state and raw traces. The compact results-only transfer in section 6 omits those files.
 
 ## 1. Workstation setup
 
@@ -81,6 +85,8 @@ Expect 56 cases × 4 methods plus the affine comparison. Inspect both demonstrat
 
 ## 4. Push-T preparation on the workstation
 
+Use the [local headless Push-T implementation](rechunk/pusht/sim.py) throughout this protocol. Record its adapter hash and the data selection fingerprint with the run. The public dataset label describes the demonstration source. See [simulator provenance](docs/data.md#protocol-and-scope).
+
 Install the state-only adapter. Run **one** preparation command. The first downloads the public Diffusion Policy archive once. For an existing file set `ARCHIVE` to its absolute path on this workstation and use the commented alternative instead. A directory containing the v7 Zarr export is also accepted. Use `--sha256` with a trusted source digest if available. The archive is large, so check space before download.
 
 ```bash
@@ -97,18 +103,18 @@ cat data/pusht/audit/public/summary.json
 head -n 8 data/pusht/audit/public/eligibility.csv
 ```
 
-Inspect the archive checksum, v7 export name, command units, the new seed-0 whole-episode split, frame timing, reset verification, dtypes, first contact, pusher/T position and wrapped angle errors, raw coverage and restore probes. The adapter verifies the episode-ID seed hypothesis and both legacy reset orderings. It always reconstructs branches by replay. A timing mismatch blocks selection because it also affects WM supervision. An upstream final action without a recorded successor is usable in the audit but cannot supply a supervised transition. See [data.md](docs/data.md) for tolerances and phase rules.
+Inspect the archive checksum, v7 export name, command units, the new seed-0 whole-episode split, frame timing, reset verification, dtypes, first contact, pusher/T position and wrapped angle errors, raw coverage and restore probes. The adapter verifies the episode-ID seed hypothesis and both legacy reset orderings. It always reconstructs branches by replay. A timing mismatch blocks selection because it also affects WM supervision. A final recorded action without a recorded successor can complete a policy chunk. It cannot supply a dynamics transition. See [data.md](docs/data.md) for tolerances and phase rules.
 
 Only after inspecting the eligibility ledger, freeze the first five eligible training references in the predeclared order, or use `--count 1` for a pilot-only study. Keep the same five-ID selection for nested expansion.
 
 ```bash
 python -m rechunk data select --count 5
 python -m rechunk data verify
-python -m pytest -q scientific_checks/test_data.py -rs
+python -m pytest -q scientific_checks/test_data.py scientific_checks/test_learning.py -rs
 python -m rechunk plan --profile pilot
 ```
 
-Check for skipped recorded tests. The selected fingerprints live in `data/pusht/selection.json` and `SELECTED.json`. This workstation plan inspects the design only. Freeze the actual GPU manifest in the Peano environment. Selection is never by teacher performance.
+Check for skipped recorded tests. The selected fingerprints live in `data/pusht/selection.json` and `SELECTED.json`. This workstation plan inspects the design only. Freeze the actual GPU manifest in the Peano environment. Selection is never by teacher performance. When exactly five training references qualify, the first can be a nested pilot for a frozen protocol. Changing scientific settings in response to that pilot leaves only four fresh eligible references for confirmation. Document any change before expansion and keep the development reference separate.
 
 If genuine public replay is unsuitable, first diagnose the failures. A distinct optional protocol re-records the targets from native resets and uses the resulting successful state sequences as new references. Before selection in a fresh root with the same staged dataset, run `python -m rechunk data audit --condition native`, inspect `data/pusht/audit/native/summary.json`, then explicitly use `python -m rechunk data select --condition native --count 5`. Keep the original public WM training split. Never mix reference protocols or use fabricated intermediate resets. If settings change after pilot inspection, exclude the development reference and freeze a new cohort as in [data.md](docs/data.md).
 
@@ -137,7 +143,7 @@ exit
 **SSH client with the checkout**. If the workstation has the alias, run this from `/home/rvalperga/shift` there. The helper uses rsync with an explicit project source list and separate data transfer, includes untracked source and omits the archive, environments, caches, Git metadata, prior results and logs. It never uses deletion. Always inspect the destination first because rsync updates matching filenames.
 
 ```bash
-bash hpc/stage_files.sh "peano:$RECHUNK_ROOT"
+bash hpc/stage_files.sh "peano:${RECHUNK_ROOT:?set the dedicated Peano directory on this client}"
 ssh peano
 ```
 
@@ -154,7 +160,7 @@ rsync -a -s --exclude='.venv*/' --exclude='__pycache__/' --exclude='.*' \
 rsync -a -s "$WORK:/home/rvalperga/shift/.python-version" .
 mkdir -p data/pusht
 rsync -a -s --exclude='source/' --exclude='.*' "$WORK:/home/rvalperga/shift/data/pusht/" data/pusht/
-bash hpc/stage_files.sh "peano:$RECHUNK_ROOT"
+bash hpc/stage_files.sh "peano:${RECHUNK_ROOT:?set the dedicated Peano directory on this client}"
 ssh peano
 ```
 
@@ -212,6 +218,20 @@ python -m pip check
 python -m rechunk doctor --push
 python -m rechunk data verify
 ```
+
+### Optional W&B setup before the pilot
+
+On Peano and on the workstation, use the activated project environment. For a network-restricted Peano install, add `-r requirements-wandb.txt` to the workstation wheel build and the offline installation above. With the wheels already installed, omit the first line below.
+
+```bash
+python -m pip install -r requirements-wandb.txt
+python -m pip check
+python -m rechunk doctor --push --wandb
+export WANDB_PROJECT=rechunk
+export RECHUNK_WANDB=offline
+```
+
+Repeat the exports after each login. This enables offline recording for the submission and aggregation commands below. Where compute-node network access is approved, use `wandb login` and `export RECHUNK_WANDB=online` for live monitoring. Add `--wandb-figures` to the workstation aggregation commands to include the saved physical checks, recovery maps and magnitude curves. See [tracking.md](docs/tracking.md) to sync or recover a run.
 
 ## 6. Scheduled GPU check and pilot A
 
@@ -304,7 +324,7 @@ python -m rechunk submit plans/pilot.json labels --indices "$row" --resume --par
 
 ### Retrieve at each gate
 
-**SSH client with this checkout or laptop mirror**, from its root. `RECHUNK_ROOT` still means the Peano directory. This copies JSON results and manifests, skipping model files, restart journals, compressed trajectories and calibration arrays. It never submits jobs or deletes files. Keep this mirror dedicated to the current campaign. Use distinct manifest filenames across protocols.
+**SSH client with this checkout or laptop mirror**, from its root. `RECHUNK_ROOT` still means the Peano directory. This copies JSON results, including the per-model post-training histories, and manifests. It skips weights, restart journals, compressed trajectories, calibration arrays and the separate W&B directory. It never submits jobs or deletes files. Keep this mirror dedicated to the current campaign. Use distinct manifest filenames across protocols.
 
 ```bash
 bash hpc/results.sh "peano:$RECHUNK_ROOT"

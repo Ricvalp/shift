@@ -5,9 +5,11 @@ import shlex
 import subprocess
 from collections import Counter
 from pathlib import Path
+
+from . import tracking
 from .artifacts import statuses
-from .design import STAGES, GROUPS
-from .io import read_json, write_json, versions, code_id
+from .design import GROUPS, STAGES
+from .io import code_id, read_json, versions, write_json
 
 DEVICES = {"aiq": "b200", "gpuq": "h200"}
 
@@ -56,7 +58,7 @@ def commands(m, stage, indices, args, after=()):
         pattern, idx = "%x_%A_%a", "array"
     else:
         pattern, idx = "%x_%j", str(indices[0])
-    return a + [
+    argv = a + [
         f"--output=hpc/logs/{pattern}.out",
         f"--error=hpc/logs/{pattern}.err",
         "hpc/stage.sbatch",
@@ -68,6 +70,10 @@ def commands(m, stage, indices, args, after=()):
         m["manifest"],
         "resume" if getattr(args, "resume", False) else "new",
     ]
+    if stage in tracking.STAGES:
+        # Pin the nonsecret mode at submission, including an explicit opt-out.
+        argv.append(tracking.mode(args))
+    return argv
 
 
 def job_id(raw):
@@ -235,6 +241,8 @@ def submit(m, args):
         pending.append((stage, indices, after))
         for i in indices:
             jobs[tasks[i]["id"]] = stage
+    if any(stage in tracking.STAGES for stage, _, _ in pending):
+        tracking.preflight(tracking.mode(args))
     submitted = {}
     for stage, indices, after in pending:
         argv = commands(m, stage, indices, args, sorted(submitted[s] for s in after))

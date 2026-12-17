@@ -17,4 +17,5 @@ case "${7:?}" in
     resume) flags+=(--resume) ;;
     *) exit 2 ;;
 esac
+flags+=(--wandb "${8:-disabled}")
 srun .venv/bin/python -m rechunk run "$manifest" "$stage" --index "$index" --root "$4" --data "$5" --expected-manifest "${6:?}" "${flags[@]}"

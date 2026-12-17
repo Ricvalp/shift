@@ -81,6 +81,25 @@ def test_frozen_anchor_noop(query, method):
     assert result.diagnostics["endpoint_error"] < 1e-12
 
 
+@pytest.mark.parametrize("method", ("lift", "direct", "fixed"))
+def test_feasible_anchor_does_not_override_rank_audit(method):
+    # At B=2 the endpoint is (gain * last_prefix_action, gain * u0, u1).
+    # The full factor drops the weak u0 direction relative to u1. After
+    # structural elimination it is the only nonzero singular value.
+    gain = Options().rank_rtol / 10
+
+    def step(h, u):
+        return torch.cat((h[1:2], gain * h[-1:], u))
+
+    prefix = np.array([[0.5]])
+    block = np.array([[0.25], [-0.5]])
+    result = solve(step, np.zeros(3), prefix, prefix, block, method)
+    assert not result.ok and result.reason == "unstable_rank" and result.u is None
+    np.testing.assert_array_equal(result.diagnostics["target"], [gain * 0.5, gain * 0.25, -0.5])
+    failure = result.diagnostics["failure"]
+    assert failure["full"]["rank"] == failure["reduced"]["rank"] == 1
+
+
 def test_reject_incompatible_source():
     def step(h, u):
         return torch.cat((h[1:2], h[1:2] * (1 + u), u))

@@ -27,8 +27,13 @@ On the workstation with CPU PyTorch, from the project root, run these **scientif
 
 ```bash
 python -m pytest -q scientific_checks/test_geometry.py
+python -m pytest -q scientific_checks/test_learning.py -k frozen_wm
 python -m pytest -q scientific_checks/test_planar.py
 python -m pytest -q scientific_checks/test_arm.py -k kkt
 ```
 
-The first checks finite differences through the nonlinear prefix, mixed term, full tangent residual, affine constrained projection, no-op anchors, incompatible rank and refinement. The second includes a tighter nonlinear planar solve and an affine planar comparison. The third compares an independent arm lift with matching unscaled feature weights. `Options.strict()` divides absolute, relative and endpoint tolerances by 100, halves the maximum step, tightens compatibility and direct optimality controls tenfold and increases the accepted-step budget fourfold. It preserves the singular cutoff. The geometry tests require no dataset, GPU, training or external simulator.
+The geometry checks cover finite differences through the nonlinear prefix, mixed term, full tangent residual, affine constrained projection, no-op anchors, incompatible constraints and refinement. A feasible anchor can have unstable numerical rank. A separate case requires all three solvers to flag disagreement between full and reduced ranks even with identical prefixes.
+
+The learning checks use a randomly initialized frozen world model for the JVP, exact history shift, anchor features and endpoint replay. The no-op solve uses the same architecture with analytically chosen weights. Paired hidden units use SiLU(x) − SiLU(−x) = x to predict the residual that produces the previous command and the first three older observation coordinates. Over eight steps the two final observations contain commands 5 and 3 and the first coordinate of command 1, then commands 6 and 4 and the first coordinate of command 2. Command 7 completes the endpoint. These twelve distinct coordinates give rank 12 and nullity 4. Lift, fixed and direct must all recover the unchanged expert block under the default rank checks.
+
+The planar suite includes a tighter nonlinear solve and an affine comparison. The arm test compares an independent lift with matching unscaled feature weights. `Options.strict()` divides absolute, relative and endpoint tolerances by 100, halves the maximum step, tightens compatibility and direct optimality controls tenfold and increases the accepted-step budget fourfold. It preserves the singular cutoff. These checks require no dataset, GPU, training or external simulator.

@@ -8,9 +8,12 @@ __pycache__/
 build/
 dist/
 hpc/logs/
+wandb/
+.wandb/
 data/
 runs/
-results/
+results/*
+!results/ICML_FIGURES.md
 plans/
 *.pt
 *.npz

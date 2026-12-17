@@ -2,192 +2,291 @@
 
 import numpy as np
 
-from rechunk.io import atomic, read_json, write_csv, write_text
+from rechunk.figure_style import DOUBLE, paper_style, save_figure
+from rechunk.io import read_json, write_csv, write_text
 
-GRAY = "#55585e"
+GRAY = "#45494F"
+PREFIX = "#A2273F"
 BLUE = "#0072B2"
 GREEN = "#008263"
 RED = "#CA5100"
-VIOLET = "#9A4E89"
-COLORS = dict(unchanged=RED, lift=BLUE, direct=GREEN, fixed=VIOLET)
-LABELS = dict(unchanged="Unchanged", lift="ReCHUNK", direct="Direct", fixed="Fixed metric")
+VIOLET = "#904583"
+COLORS = {"unchanged": RED, "lift": BLUE, "direct": GREEN, "fixed": VIOLET}
+LABELS = {"unchanged": "Unchanged", "lift": "ReCHUNK", "direct": "Direct", "fixed": "Fixed metric"}
 
 
-def _save(fig, out, stem):
-    for suffix in ("pdf", "png"):
-        with atomic(out / f"{stem}.{suffix}") as path:
-            fig.savefig(path, dpi=400, bbox_inches="tight")
+def _base(ax, letter, *, unit="m", ylabel=True, ticks=4):
+    from matplotlib.ticker import MaxNLocator
 
-
-def _base(ax, title, labels=True):
-    ax.set_title(title, fontsize=11, loc="left", fontweight="semibold")
     ax.set_aspect("equal", adjustable="box")
-    ax.grid(color="#e5e6e8", lw=0.45, zorder=-10)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.tick_params(labelsize=8, length=2)
-    if labels:
-        ax.set_xlabel("x (m)")
-        ax.set_ylabel("y (m)")
+    ax.ticklabel_format(useOffset=False, style="plain")
+    ax.xaxis.set_major_locator(MaxNLocator(nbins=ticks))
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=3))
+    ax.set_xlabel(f"$x$ ({unit})")
+    if ylabel:
+        ax.set_ylabel(f"$y$ ({unit})")
+    ax.text(0.01, 0.99, f"({letter})", transform=ax.transAxes, ha="left", va="top", weight="bold")
 
 
 def _limits(ax, points, minimum=0.025):
     p = np.vstack(points)
-    centre = (p.max(0) + p.min(0)) / 2
-    width = max(minimum, 1.24 * np.ptp(p[:, 0]), 1.84 * np.ptp(p[:, 1]))
-    ax.set_xlim(centre[0] - width / 2, centre[0] + width / 2)
-    ax.set_ylim(centre[1] - width / 3, centre[1] + width / 3)
+    x, y = (p.max(0) + p.min(0)) / 2
+    # Reserve the upper strip for the panel letter and any feasibility flags.
+    width = max(minimum, 1.18 * np.ptp(p[:, 0]), 2.15 * np.ptp(p[:, 1]))
+    height = width / 1.5
+    ax.set_xlim(x - width / 2, x + width / 2)
+    ax.set_ylim(y - 0.43 * height, y + 0.57 * height)
 
 
-def _note(ax, text, color=GRAY):
-    ax.text(
-        0.02,
-        0.97,
-        text,
-        transform=ax.transAxes,
-        ha="left",
-        va="top",
-        fontsize=8,
-        color=color,
-        bbox=dict(facecolor="white", edgecolor="none", alpha=0.85),
-    )
+def _status(result):
+    """Short flags only. The attempt ledger retains every simultaneous failure."""
+    reasons = result["failures"]
+    final = result["final"]
+    checks = final["checks"] if final else {}
+    flags = []
+    if "collision" in reasons or checks.get("collision"):
+        flags.append("Collision")
+    elif not final:
+        flags.append("Failed")
+    elif reasons:
+        if "bounds" in reasons:
+            flags.append("Bounds")
+        elif "endpoint" in reasons:
+            flags.append("Endpoint miss")
+        elif "suffix" in reasons:
+            flags.append("Suffix miss")
+        else:
+            flags.append("Failed")
+    if checks.get("ambiguous_crossing"):
+        flags.append("Route ambiguous")
+    return "\n".join(flags)
 
 
 def _reference(ax, pos, case, cfg):
     t, q = case["t"], case["q"]
     end = q + cfg["B"]
-    ax.plot(*pos[t : end + 1].T, color=GRAY, lw=1.1, ls=":", zorder=1)
-    ax.scatter(*pos[end], facecolors="none", edgecolors=GRAY, s=48, marker="o", zorder=8)
+    ax.plot(*pos[t : end + 1].T, color=GRAY, lw=1.6, ls=":", zorder=1)
+    ax.scatter(*pos[end], facecolors="none", edgecolors=GRAY, s=78, marker="o", lw=1.3, zorder=8)
 
 
 def _prefix(ax, case):
     actual = np.asarray(case["proposal"]["h"])[:, 4:6]
-    ax.plot(*actual.T, color=RED, lw=1.9, zorder=4)
-    ax.scatter(*actual[-1], color=RED, marker="D", s=20, zorder=6)
+    ax.plot(*actual.T, color=PREFIX, lw=2, zorder=4)
+    ax.scatter(*actual[-1], color=PREFIX, marker="D", s=23, zorder=6)
     return actual
 
 
-def _block(ax, data, q, cfg, color, width=2.0, alpha=1.0, mark=True):
-    pos = np.asarray(data["h"])[q : q + cfg["B"] + 1, 4:6]
+def _block(ax, data, q, cfg, color, *, faint=False, scale=1.0):
+    pos = scale * np.asarray(data["h"])[q : q + cfg["B"] + 1, 4:6]
     K = cfg["K"]
-    ax.plot(*pos[: K + 1].T, color=color, lw=width, alpha=alpha)
-    ax.plot(*pos[K:].T, color=color, lw=width, alpha=alpha, ls="--")
-    if mark:
-        ax.scatter(*pos[K], s=15, color=color, zorder=5)
-        ax.scatter(*pos[-1], s=18, color=color, marker="x", zorder=7)
+    style = {"color": color, "lw": 1.1 if faint else 2, "alpha": 0.32 if faint else 1}
+    ax.plot(*pos[: K + 1].T, **style)
+    ax.plot(*pos[K:].T, **style, ls="--")
+    if faint:
+        ax.scatter(*pos[0], s=10, color=color, alpha=0.5)
+    else:
+        ax.scatter(*pos[K], s=24, color=color, zorder=5)
+        ax.scatter(*pos[-1], s=24, color=color, marker="x", lw=1.6, zorder=7)
     return pos
 
 
-def _panel(ax, case, pos, cfg, method, title, family=False):
-    _base(ax, title)
+def _panel(ax, case, pos, cfg, method, letter, *, family=False, compact=False):
+    _base(ax, letter, ylabel=not compact or letter == "a", ticks=3 if compact else 4)
     _reference(ax, pos, case, cfg)
     q = case["q"]
     points = [pos[case["t"] : q + cfg["B"] + 1], _prefix(ax, case)]
     result = case["methods"][method]
-    notes = []
+    flags = []
     if family:
         shown = 0
         for sample in result["samples"]:
-            if sample["s"] == 1:
-                continue
-            if sample["checks"]["feasible"]:
-                points.append(_block(ax, sample, q, cfg, BLUE, 1.0, 0.28, False))
-                ax.scatter(*points[-1][0], color=BLUE, s=8, alpha=0.5)
+            if sample["s"] < 1 and sample["checks"]["feasible"]:
+                points.append(_block(ax, sample, q, cfg, BLUE, faint=True))
                 shown += 1
         requested = len(cfg["homotopy_grid"]) - 1
         if shown != requested:
-            notes.append(f"{shown}/{requested} feasible earlier grid points shown")
+            flags.append(f"Feasible {shown}/{requested}")
     if result["final"]:
         points.append(_block(ax, result["final"], q, cfg, COLORS[method]))
-        checks = result["final"]["checks"]
-        suffix = "  •  collision" if checks["collision"] else ""
-        notes.append(f"B position error {1000 * checks['position_error_B_m']:.3g} mm{suffix}")
-    failed = not result["final"] or (method != "unchanged" and result["failures"])
-    if failed:
-        notes.append("Failed   " + ", ".join(result["failures"]))
-    _note(ax, "\n".join(notes), RED if failed else GRAY)
-    _limits(ax, points)
+    status = _status(result)
+    if status:
+        flags.append(status)
+    if flags:
+        ax.text(
+            0.99,
+            0.99,
+            "\n".join(flags),
+            transform=ax.transAxes,
+            ha="right",
+            va="top",
+            color=PREFIX,
+            fontsize=9,
+        )
+    return points
 
 
 def _overview(ax, refs, case, cfg):
     from matplotlib.patches import Circle, Rectangle
 
-    _base(ax, "A   Reference and perturbed prefix")
+    _base(ax, "a")
     ax.add_patch(
-        Circle((0, 0), cfg["disk_radius_m"], facecolor="#e8e8e8", edgecolor=GRAY, lw=0.8, zorder=0)
+        Circle(
+            (0, 0),
+            cfg["disk_radius_m"],
+            facecolor="white",
+            edgecolor=GRAY,
+            lw=1.2,
+            hatch="///",
+            zorder=0,
+        )
     )
-    ax.text(0, 0, "Forbidden", fontsize=8, ha="center", va="center")
     for key, ref in refs.items():
         p = np.asarray(ref["h"])[:, 4:6]
         ax.plot(
             *p.T,
             color=GRAY,
-            lw=1.4,
+            lw=1.7,
             ls=":" if key == case["demo"] else "-",
-            alpha=1 if key == case["demo"] else 0.5,
+            alpha=1 if key == case["demo"] else 0.55,
         )
-    p = np.asarray(refs[case["demo"]]["h"])[:, 4:6]
-    ax.scatter(*p[0], s=30, color=GRAY, marker="s", zorder=4)
-    ax.scatter(0.8, 0, s=110, color=GREEN, marker="*", zorder=4)
-    ax.text(0.8, -0.12, "Goal", color=GREEN, ha="center")
-    a = _prefix(ax, case)
-    ax.set_xlim(-0.98, 0.98)
-    ax.set_ylim(-0.66, 0.66)
-    left, top = a.min(0) - 0.035
+    h = np.asarray(refs[case["demo"]]["h"])
+    p, goal = h[:, 4:6], h[0, 6:8]
+    ax.scatter(*p[0], s=35, color=GRAY, marker="s", zorder=4)
+    ax.scatter(*goal, s=115, color=GREEN, marker="*", zorder=4)
+    ax.annotate("Goal", goal, xytext=(0, -9), textcoords="offset points", ha="center", va="top")
+    actual = _prefix(ax, case)
+    ax.set_xlim(-1, 1)
+    ax.set_ylim(-2 / 3, 2 / 3)
+    segment = p[case["t"] : case["q"] + 1]
+    zoom = np.vstack((segment, actual))
     ax.add_patch(
         Rectangle(
-            (left, top),
-            *np.ptp(a, axis=0) + 0.07,
+            zoom.min(0) - 0.025,
+            *(np.ptp(zoom, axis=0) + 0.05),
             facecolor="none",
-            edgecolor=RED,
-            lw=0.9,
+            edgecolor=PREFIX,
+            lw=1,
             zorder=6,
         )
     )
-    # Place the prefix zoom opposite the selected demo.
-    inset = ax.inset_axes([0.04, 0.035 if case["demo"] == "upper" else 0.62, 0.36, 0.34])
+    # The lower left corner leaves both demonstrated routes visible.
+    inset = ax.inset_axes([0.02, 0.02, 0.27, 0.27])
     inset.set_aspect("equal", adjustable="box")
-    segment = p[case["t"] : case["q"] + 1]
-    inset.plot(*segment.T, color=GRAY, lw=1.3, ls=":")
+    inset.plot(*segment.T, color=GRAY, lw=1.5, ls=":")
     _prefix(inset, case)
-    _limits(inset, [segment, a])
+    _limits(inset, [segment, actual])
     inset.set(xticks=[], yticks=[])
-    inset.spines[:].set_color(RED)
+    inset.spines[:].set_visible(True)
+    inset.spines[:].set_color(PREFIX)
+    inset.spines[:].set_linewidth(1)
 
 
-def _velocity(ax, arrivals, cfg):
-    _base(ax, "D   Same position, opposite arrival velocity")
-    points, speeds, failed = [], [], []
+def _velocity(ax, arrivals, pos, cfg):
+    from matplotlib.lines import Line2D
+    from matplotlib.transforms import offset_copy
+
+    _base(ax, "d", unit="mm")
+    target = 1000 * pos[arrivals[0]["q"] + cfg["B"]]
+    points, items = [target], []
+    ax.scatter(*target, facecolors="none", edgecolors=GRAY, s=78, marker="o", lw=1.3, zorder=8)
     arrow_time = 0.09
+    # The velocity vectors lie on top of the last prefix segments. Translate
+    # both ends in display space so direction, scale and all positions survive.
+    offset_pt = 12
+    arrow_coords = offset_copy(ax.transData, fig=ax.figure, y=offset_pt, units="points")
+    origins = set()
     for case, color in zip(arrivals, (VIOLET, BLUE)):
         proposal = case["proposal"]
-        p = np.asarray(proposal["h"])[:, 4:6]
+        p = 1000 * np.asarray(proposal["h"])[:, 4:6]
         v = np.asarray(proposal["checks"]["velocity_m_s"])
-        speeds.append(v[0])
-        points.extend([p, p[-1] + arrow_time * v])
-        ax.plot(*p.T, color=color, alpha=0.42, lw=1.0)
-        ax.scatter(*p[-2], s=16, facecolors="none", edgecolors=color)
+        head = p[-1] + 1000 * arrow_time * v
+        points.extend([p, head])
+        ax.plot(*p.T, color=color, alpha=0.5, lw=1.3)
+        ax.scatter(*p[-2], s=24, facecolors="white", edgecolors=color, lw=1.3, zorder=6)
         result = case["methods"]["lift"]
         if result["final"]:
-            points.append(_block(ax, result["final"], case["q"], cfg, color, 1.4))
-        if result["failures"]:
-            failed.append(f"{case['arrival']:+d} " + ", ".join(result["failures"]))
+            points.append(_block(ax, result["final"], case["q"], cfg, color, scale=1000))
+        origin = tuple(p[-1])
+        if origin not in origins:
+            origins.add(origin)
+            ax.annotate(
+                "",
+                xy=origin,
+                xytext=(0, offset_pt),
+                textcoords="offset points",
+                arrowprops=dict(arrowstyle="-", ls=":", lw=1.2, color=GRAY, shrinkA=0, shrinkB=0),
+            )
+            ax.scatter(*origin, s=20, color=GRAY, zorder=9)
         ax.annotate(
             "",
-            xy=p[-1] + arrow_time * v,
-            xytext=p[-1],
-            arrowprops=dict(color=color, arrowstyle="-|>", lw=1.5, mutation_scale=14),
+            xy=head,
+            xytext=origin,
+            xycoords=arrow_coords,
+            textcoords=arrow_coords,
+            arrowprops={
+                "color": color,
+                "arrowstyle": "-|>",
+                "lw": 1.8,
+                "mutation_scale": 14,
+                "shrinkA": 0,
+                "shrinkB": 0,
+            },
             zorder=8,
         )
-        ax.scatter(*p[-1], s=14, color=GRAY, zorder=7)
-    _limits(ax, points, minimum=0.018)
-    _note(ax, f"Achieved $v_x$  {speeds[0]:+.3f} and {speeds[1]:+.3f} m/s")
-    if failed:
-        ax.text(0.02, 0.02, "\n".join(failed), transform=ax.transAxes, color=RED, fontsize=8)
+        status = _status(result)
+        label = f"${v[0]:+.3f}$ m/s"
+        if status:
+            label += "\n" + status
+        items.append(
+            Line2D([], [], color=color, ls="", marker="<" if v[0] < 0 else ">", label=label)
+        )
+    _limits(ax, points, minimum=18)
+    ax.legend(
+        handles=items,
+        loc="upper right",
+        ncols=2,
+        frameon=False,
+        handlelength=0.9,
+        handletextpad=0.3,
+        columnspacing=0.8,
+        borderaxespad=0,
+        borderpad=0.1,
+    )
+
+
+def _legend(fig, methods, cfg, *, family=False):
+    from matplotlib.lines import Line2D
+
+    # Figure legends fill each column from top to bottom. Keep line and event
+    # keys in matching positions between the main and comparison figures.
+    methods = [
+        Line2D([], [], color=COLORS[key], label=f"({letter}) {LABELS[key]}")
+        for letter, key in methods
+    ]
+    if family:
+        methods.append(Line2D([], [], color=BLUE, alpha=0.4, label=r"$0\leq s<1$"))
+    items = [
+        Line2D([], [], color=GRAY, ls=":", label="Reference"),
+        Line2D([], [], color=PREFIX, marker="D", ms=5, label="Perturbed prefix"),
+        *methods,
+        Line2D([], [], color=GRAY, marker="o", mfc="none", ls="", label="Rejoin target"),
+        Line2D([], [], color=GRAY, marker="o", ms=4, label=f"Steps 1-{cfg['K']}"),
+        Line2D([], [], color=GRAY, ls="--", marker="x", label=f"Steps {cfg['K'] + 1}-{cfg['B']}"),
+    ]
+    fig.legend(
+        handles=items,
+        loc="outside lower center",
+        ncols=4,
+        frameon=False,
+        handlelength=2,
+        handletextpad=0.5,
+        columnspacing=1.3,
+    )
 
 
 def render(source, out):
     import matplotlib.pyplot as plt
-    from matplotlib.lines import Line2D
 
     report = read_json(source / "report.json")
     refs = read_json(source / "refs.json")
@@ -197,36 +296,34 @@ def render(source, out):
     arrivals = [
         read_json(source / "traces" / f"{case['demo']}-arrival-{sign:+d}.json") for sign in (-1, 1)
     ]
-    with plt.rc_context({"font.size": 9, "pdf.fonttype": 42, "axes.formatter.useoffset": False}):
-        fig, axes = plt.subplots(2, 2, figsize=(10.5, 8.0))
-        fig.subplots_adjust(
-            left=0.085, bottom=0.14, right=0.985, top=0.94, wspace=0.23, hspace=0.36
-        )
-        _overview(axes[0, 0], refs, case, cfg)
-        _panel(axes[0, 1], case, pos, cfg, "unchanged", "B   Unchanged continuation")
-        _panel(axes[1, 0], case, pos, cfg, "lift", "C   Transport along the prefix path", True)
-        _velocity(axes[1, 1], arrivals, cfg)
-        items = [
-            Line2D([], [], color=GRAY, ls=":", label="Reference"),
-            Line2D([], [], color=RED, marker="D", ms=4, label="Perturbed query"),
-            Line2D([], [], color=BLUE, alpha=0.35, label="Feasible family ($0≤s<1$)"),
-            Line2D(
-                [], [], color=GRAY, marker="o", markerfacecolor="none", ls="", label="Rejoin target"
-            ),
-            Line2D([], [], color=GRAY, marker=".", label="First K actions"),
-            Line2D([], [], color=GRAY, ls="--", marker="x", label="Remaining B−K"),
-        ]
-        fig.legend(
-            handles=items, loc="lower center", ncol=3, frameon=False, bbox_to_anchor=(0.5, 0.012)
-        )
-        _save(fig, out, "ReCHUNK-planar-reaching")
-        plt.close(fig)
+    with paper_style():
+        fig, axes = plt.subplots(2, 2, figsize=(DOUBLE, 5.3), layout="constrained")
+        try:
+            _overview(axes[0, 0], refs, case, cfg)
+            methods = [("b", "unchanged"), ("c", "lift")]
+            points = _panel(axes[0, 1], case, pos, cfg, "unchanged", "b")
+            points.extend(_panel(axes[1, 0], case, pos, cfg, "lift", "c", family=True))
+            for ax in (axes[0, 1], axes[1, 0]):
+                _limits(ax, points)
+            _velocity(axes[1, 1], arrivals, pos, cfg)
+            _legend(fig, methods, cfg, family=True)
+            save_figure(fig, out, "ReCHUNK-planar-reaching")
+        finally:
+            plt.close(fig)
 
-        fig, axes = plt.subplots(1, 3, figsize=(12.5, 3.65), layout="constrained")
-        for ax, method in zip(axes, ("direct", "fixed", "lift")):
-            _panel(ax, case, pos, cfg, method, LABELS[method])
-        _save(fig, out, "ReCHUNK-planar-direct")
-        plt.close(fig)
+        fig, axes = plt.subplots(
+            1, 3, sharex=True, sharey=True, figsize=(DOUBLE, 2.5), layout="constrained"
+        )
+        try:
+            methods = [("a", "direct"), ("b", "fixed"), ("c", "lift")]
+            points = []
+            for ax, (letter, method) in zip(axes, methods):
+                points.extend(_panel(ax, case, pos, cfg, method, letter, compact=True))
+            _limits(axes[0], points)
+            _legend(fig, methods, cfg)
+            save_figure(fig, out, "ReCHUNK-planar-direct")
+        finally:
+            plt.close(fig)
     rows = [
         dict(method=LABELS[k], **report["methods"][k])
         for k in ("unchanged", "direct", "fixed", "lift")

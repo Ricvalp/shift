@@ -156,14 +156,20 @@ def summarize(queries, pairs, eps, cfg):
     if len(queries) != 16 or [(p["source"], p["target"]) for p in pairs] != expected:
         raise ValueError("Missing or repeated arm queries or directed pairs")
     counts = dict(Counter(p["status"] for p in pairs))
+    query_failures = Counter(q.get("reason", "unspecified") for q in queries if q["status"] != "ok")
+    pair_failures = Counter(
+        p.get("reason", "unspecified") for p in pairs if p["status"] == "failed"
+    )
     summary = dict(
         pairs=len(pairs),
         pair_status=counts,
         status="incomplete",
-        failed_queries=sum(q["status"] != "ok" for q in queries),
+        failed_queries=sum(query_failures.values()),
+        query_failure_reasons=dict(query_failures),
+        pair_failure_reasons=dict(pair_failures),
         eerd=None,
     )
-    if counts.get("failed"):
+    if query_failures or pair_failures:
         return summary
 
     def mean(k):
@@ -334,7 +340,13 @@ def run_study(cfg: dict, out: Path):
                     flags.append(f"{spec} centered lifts disagree")
                     row["status"] = "unresolved"
         if row["status"] != "resolved":
-            flags.append(f"{spec} {row['status']} {row['pair_status']}")
+            detail = f"{spec} {row['status']} {row['pair_status']}"
+            if row["status"] == "incomplete":
+                detail += (
+                    f" assignments={row['query_failure_reasons']}"
+                    f" pairs={row['pair_failure_reasons']}"
+                )
+            flags.append(detail)
         elif row["pair_status"].get("stationarity"):
             flags.append(f"{spec} individual stationarity warnings {row['pair_status']}")
         rows.append(row)

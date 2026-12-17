@@ -7,12 +7,13 @@ from itertools import product
 
 import numpy as np
 
-from rechunk.io import atomic, read_json, write_csv, write_text
+from rechunk.figure_style import DOUBLE, SINGLE, paper_style, save_figure
+from rechunk.io import read_json, write_csv, write_text
 
 STYLE = {
-    "direct": ("Direct", "#D55E00", "s"),
+    "direct": ("Direct", "#C45100", "s"),
     "straight": ("Straight", "#0072B2", "o"),
-    "mean": ("Mean waypoint", "#009E73", "^"),
+    "mean": ("Mean waypoint", "#008364", "^"),
 }
 ELBOW = {"bent": "-", "extended": "--"}
 FIT = (1e-4, 1.5e-4, 2.2e-4, 3.2e-4, 4.7e-4, 6.8e-4, 1e-3)
@@ -76,6 +77,17 @@ def _main_tables(report, out):
         slopes.append(dict(key, slope=estimate, status=status, low=FIT[0], high=FIT[-1]))
         if status != "ok":
             warnings.append(f"{key} slope {status}")
+        excluded = [r["epsilon"] for r in group if not usable(r)]
+        if excluded:
+            warnings.append(f"{key} unresolved or nonpositive EERD at {excluded}")
+        if (
+            beta == 0
+            and method == "mean"
+            and any(
+                r.get("centered_r_diff") != 0 or r.get("centered_eerd_diff") != 0 for r in group
+            )
+        ):
+            warnings.append(f"{key} centered lift agreement unconfirmed")
         first = next((r for r in group if r["epsilon"] == FIT[0]), None)
         pred = report["predictions"][elbow][beta][method]
         measured = first["quartic"] if usable(first) else None
@@ -215,21 +227,32 @@ def _validate_keys(report):
         raise ValueError("Saved summary contains missing or duplicated cells")
 
 
-def _main_figure(plt, report):
+def _main_figure(plt, report, betas=(0, 1)):
     from matplotlib.lines import Line2D
+    from matplotlib.ticker import LogLocator, MaxNLocator
 
-    fig, axes = plt.subplots(2, 2, sharex=True, sharey="row", figsize=(8.0, 6.1))
-    fig.subplots_adjust(left=0.1, right=0.985, bottom=0.105, top=0.805, hspace=0.12, wspace=0.105)
-    for beta, title in enumerate(("Centered", "Biased")):
-        top, bottom = axes[:, beta]
-        top.set_title(title + rf"  ($\beta={beta}$)")
+    single = len(betas) == 1
+    width = SINGLE if single else DOUBLE
+    fig, axes = plt.subplots(
+        2, len(betas), squeeze=False, sharex=True, sharey="row", figsize=(width, 5.0)
+    )
+    fig.subplots_adjust(
+        left=0.79 / width, right=1 - 0.09 / width, bottom=0.128, top=0.855, hspace=0.14, wspace=0.10
+    )
+    for column, beta in enumerate(betas):
+        top, bottom = axes[:, column]
         top.set_yscale("log")
         top.set_xscale("log")
+        top.yaxis.set_major_locator(LogLocator(numticks=7))
+        bottom.yaxis.set_major_locator(MaxNLocator(nbins=5))
         bottom.set_xlabel(r"Perturbation scale $\varepsilon$")
-        if beta == 0:
+        if column == 0:
             top.set_ylabel(r"EERD  $\mathcal{J}_\varepsilon$")
             bottom.set_ylabel(r"Bent  $\mathcal{J}_\varepsilon/\varepsilon^4$")
-        missing = 0
+        # A compact parameter key identifies each panel. Captions live in LaTeX.
+        for row, ax in enumerate((top, bottom)):
+            panel = "abcd"[row * len(betas) + column]
+            ax.text(0.035, 0.95, rf"({panel})  $\beta={beta}$", transform=ax.transAxes, va="top")
         for elbow, line in ELBOW.items():
             for offset, (method, (_, color, marker)) in enumerate(STYLE.items()):
                 rows = sorted(
@@ -242,39 +265,38 @@ def _main_figure(plt, report):
                 )
                 x = np.array([r["epsilon"] for r in rows])
                 y = np.array([r["eerd"] if usable(r) else np.nan for r in rows])
-                missing += np.isnan(y).sum()
-                style = dict(
+                # Draw markers separately, above every curve. Where the lifts
+                # coincide a later line must not run through an earlier marker.
+                marker_style = dict(
                     color=color,
                     marker=marker,
-                    markersize=4.5,
-                    markeredgewidth=1.0,
+                    markersize=5.2,
+                    markeredgewidth=1.3,
                     markerfacecolor="white",
                     markevery=(offset, 3),
-                    linewidth=1.35,
+                    linestyle="none",
+                    zorder=3,
                 )
-                top.plot(x, y, linestyle=line, **style)
+                top.plot(x, y, color=color, linestyle=line)
+                top.plot(x, y, **marker_style)
                 if elbow == "bent":
-                    bottom.axhline(rows[0]["prediction"], color=color, ls=":", lw=1.6, alpha=0.9)
-                    bottom.plot(x, y / x**4, **style)
+                    bottom.axhline(rows[0]["prediction"], color=color, ls=":", lw=1.6)
+                    scaled = y / x**4
+                    bottom.plot(x, scaled, color=color)
+                    bottom.plot(x, scaled, **marker_style)
                 if method == "direct" and usable(rows[0]):
                     exponent = 4 if elbow == "bent" else 6
                     guide_x = np.array([2.2e-4, 1.8e-3])
                     guide_y = 32 * y[0] * (guide_x / x[0]) ** exponent
-                    top.plot(guide_x, guide_y, color=".3", lw=0.9)
-                    top.text(guide_x[0], 7 * guide_y[0], rf"$\varepsilon^{exponent}$", color=".25")
-        if missing:
-            top.text(
-                0.97,
-                0.04,
-                f"{missing} unresolved",
-                color="#882255",
-                transform=top.transAxes,
-                ha="right",
-                fontsize=8,
-            )
-        for ax in (top, bottom):
-            ax.grid(True, which="major", color=".91", linewidth=0.65)
-            ax.set_axisbelow(True)
+                    top.plot(guide_x, guide_y, color=".3", lw=1.2)
+                    top.annotate(
+                        rf"$\varepsilon^{exponent}$",
+                        (guide_x[0], guide_y[0]),
+                        xytext=(-2, 1),
+                        textcoords="offset points",
+                        ha="right",
+                        color=".25",
+                    )
     markers = [
         Line2D([], [], color=color, marker=marker, mfc="white", label=label)
         for label, color, marker in STYLE.values()
@@ -283,36 +305,30 @@ def _main_figure(plt, report):
         Line2D([], [], color=".25", ls=line, label=elbow.capitalize())
         for elbow, line in ELBOW.items()
     ]
-    lines.append(Line2D([], [], color=".25", ls=":", label="Quartic limit (bottom)"))
-    fig.legend(
-        handles=markers, loc="upper center", bbox_to_anchor=(0.54, 1.0), ncol=3, frameon=False
-    )
-    fig.legend(
-        handles=lines, loc="upper center", bbox_to_anchor=(0.54, 0.955), ncol=3, frameon=False
-    )
-    coincident = all(
-        usable(r) and r.get("centered_r_diff") == 0.0 and r.get("centered_eerd_diff") == 0.0
-        for r in report["rows"]
-        if r["beta"] == 0 and r["method"] == "mean"
-    )
-    caption = (
-        "Straight and mean waypoint coincide in the centered column."
-        if coincident
-        else "Centered agreement unresolved. Inspect diagnostics before interpretation."
-    )
-    fig.text(0.54, 0.875, caption, ha="center", color=".3", fontsize=8)
+    lines.append(Line2D([], [], color=".25", ls=":", label="Quartic limit"))
+    for handles, y in ((markers, 1.0), (lines, 0.94)):
+        fig.legend(
+            handles=handles,
+            loc="upper center",
+            bbox_to_anchor=(0.5, y),
+            ncols=3,
+            handlelength=1.5 if single else 2.4,
+            columnspacing=0.8 if single else 1.8,
+            handletextpad=0.4,
+            fontsize=9 if single else 10,
+        )
     return fig
 
 
 def _waypoint_figure(plt, report):
-    fig, ax = plt.subplots(figsize=(5.4, 3.4), layout="constrained")
+    fig, ax = plt.subplots(figsize=(SINGLE, 3.0), layout="constrained")
     for i, eps in enumerate(report["cfg"]["waypoint_scales"]):
         group = sorted(
             (r for r in report["rows"] if r["epsilon"] == eps), key=lambda r: r["waypoint"]
         )
         x = [r["waypoint"] for r in group]
         if i == 0:
-            ax.plot(x, [r["prediction"] for r in group], "k--", lw=1.2, label="Predicted limit")
+            ax.plot(x, [r["prediction"] for r in group], "k--", lw=1.5, label="Limit")
         ax.plot(
             x,
             [r["quartic"] if usable(r) else np.nan for r in group],
@@ -322,16 +338,18 @@ def _waypoint_figure(plt, report):
             label=rf"$\varepsilon={eps:g}$",
         )
     ax.set_xlabel(r"Waypoint multiplier $\lambda$")
-    ax.set_ylabel(r"Bent, biased  $\mathcal{J}_\varepsilon/\varepsilon^4$")
-    ax.legend(frameon=False, ncol=2)
+    ax.set_ylabel(r"$\mathcal{J}_\varepsilon/\varepsilon^4$")
+    fig.legend(loc="outside lower center", ncols=2)
     return fig
 
 
 def _scalar_figure(plt, report):
-    fig, axes = plt.subplots(1, 2, figsize=(7.1, 3.4), sharey=True, layout="constrained")
+    from matplotlib.lines import Line2D
+
+    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE, 2.85), sharey=True, layout="constrained")
     for beta, ax in enumerate(axes):
-        ax.set_title(rf"$\kappa=1,\ \beta={beta}$")
-        for method, (label, color, marker) in STYLE.items():
+        ax.set_xlabel(rf"Scale $\varepsilon$  ($\beta={beta}$)")
+        for i, (method, (label, color, marker)) in enumerate(STYLE.items()):
             group = sorted(
                 (
                     r
@@ -349,12 +367,14 @@ def _scalar_figure(plt, report):
                 [r["quartic"] if usable(r) else np.nan for r in group],
                 color=color,
                 marker=marker,
+                markersize=8 - i * 1.5,
                 mfc="none",
                 label=label,
             )
-        ax.set_xlabel(r"Scale $\varepsilon$")
-    axes[0].set_ylabel(r"Scalar  $\mathcal{J}_\varepsilon/\varepsilon^4$")
-    axes[0].legend(frameon=False, title="Dotted lines show limits", fontsize=8)
+    axes[0].set_ylabel(r"$\mathcal{J}_\varepsilon/\varepsilon^4$  ($\kappa=1$)")
+    handles, _ = axes[0].get_legend_handles_labels()
+    handles.append(Line2D([], [], color=".25", ls=":", label="Quartic limit"))
+    fig.legend(handles=handles, loc="outside lower center", ncols=4)
     return fig
 
 
@@ -386,19 +406,22 @@ def render(source, out):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    with plt.rc_context(
-        {
-            "pdf.fonttype": 42,
-            "font.size": 9,
-            "axes.spines.top": False,
-            "axes.spines.right": False,
-            "axes.titlesize": 10,
-        }
-    ):
+    with paper_style():
         fig = plot(plt, report)
         try:
-            for ext in ("pdf", "png"):
-                with atomic(out / f"{name}.{ext}") as path:
-                    fig.savefig(path, dpi=450, bbox_inches="tight")
+            save_figure(fig, out, name)
+            if mode != "main":
+                return
+            # Each row of the two-column layout shares a scale. Keep both
+            # scales fixed when exporting the separate single-column versions.
+            limits = [ax.get_ylim() for ax in fig.axes[::2]]
         finally:
             plt.close(fig)
+        for beta, label in enumerate(("centered", "biased")):
+            fig = _main_figure(plt, report, betas=(beta,))
+            try:
+                for ax, bounds in zip(fig.axes, limits, strict=True):
+                    ax.set_ylim(bounds)
+                save_figure(fig, out, f"{name}-{label}")
+            finally:
+                plt.close(fig)

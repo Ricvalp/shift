@@ -66,6 +66,36 @@ def test_recorded_timing_and_unpadded_windows(prepared):
             assert phases == ep.phases and anchors == ep.anchors
 
 
+def test_recorded_policy_targets_through_final_action(prepared):
+    from rechunk.study.coordinates import policy_windows
+    from rechunk.study.policy_data import policy_demonstration
+
+    for i in prepared.refs:
+        ep = prepared.reference(i)
+        demo = policy_demonstration(prepared, ep)
+        horizon = prepared.cfg["H"]
+        report = read_json(prepared.audit_dir / f"traces/{i}.json")
+        n = len(ep.actions)
+        if ep.condition == "public":
+            with np.load(prepared.root / f"dataset/episodes/{i}.npz", allow_pickle=False) as raw:
+                # The last target has no public successor. It is still a valid
+                # action label unless a prior observation was already successful.
+                with np.load(prepared.audit_dir / f"traces/{i}.npz", allow_pickle=False) as audit:
+                    hits = np.flatnonzero(audit["replay_coverage"] >= 0.95)
+                    end = int(hits[0])
+                    if report["recorded_success_step"] is not None:
+                        end = min(end, report["recorded_success_step"])
+                assert end in (n, n + 1)
+                np.testing.assert_array_equal(demo.actions, raw["actions"][:end])
+        else:
+            np.testing.assert_array_equal(demo.actions, ep.actions)
+        h, chunks = policy_windows(demo, horizon)
+        assert len(h) == len(chunks) == len(demo.actions) - horizon + 1
+        np.testing.assert_array_equal(h[-1], ep.history(len(chunks) - 1))
+        np.testing.assert_array_equal(chunks[-1], demo.actions[-horizon:])
+        assert len(ep.obs) == n + 1
+
+
 def test_recorded_reset_and_contact_reconstruction(prepared):
     for i in prepared.refs:
         ep = prepared.reference(i)

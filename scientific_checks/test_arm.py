@@ -13,7 +13,7 @@ import pytest
 from rechunk.arm import coefficients as theory
 from rechunk.arm import mechanics as plant
 from rechunk.arm import numerics as num
-from rechunk.arm.scalar import scalar_cell
+from rechunk.arm.scalar import regression, scalar_cell
 from rechunk.arm.study import METHODS, measure
 from rechunk.io import read_json
 
@@ -171,17 +171,54 @@ def test_enumeration_and_resolution(elbow, method, cfg):
         assert summary["sixth"] == pytest.approx(larger["sixth"], rel=0.02, abs=0.0)
 
 
-def test_scalar_regression(cfg):
-    for beta in (0, 1):
-        for method, numerator in zip(METHODS, ((16, 12, 12), (32, 16, 12))[beta]):
-            for k in (0.0, 1.0):
-                row, _, pairs = scalar_cell(cfg, k, beta, 1e-4, method)
-                assert len(pairs) == 16
-                assert row["prefix_error"] < 1e-14 and row["max_endpoint"] < 1e-14
-                if k:
-                    assert row["quartic"] == pytest.approx(numerator / 27, abs=1e-4)
-                else:
-                    assert row["eerd"] < 1e-34
+@pytest.mark.parametrize(
+    "elbow,beta,eps,method",
+    [
+        ("extended", 0, 1.5e-4, "direct"),
+        ("extended", 0, 2.2e-4, "direct"),
+        ("extended", 1, 1.5e-4, "direct"),
+        ("bent", 0, 0.015, "straight"),
+        ("bent", 1, 0.022, "mean"),
+        ("extended", 1, 0.04, "direct"),
+    ],
+)
+def test_enumeration_newton_backtracking(cfg, elbow, beta, eps, method):
+    """Regression cases for failed assignments and fresh pair projections."""
+    cell = measure(cfg, elbow, beta, eps, method)
+    summary = cell["summary"]
+    assert summary["status"] == "resolved", summary
+    assert summary["failed_queries"] == 0 and summary["pairs"] == 256
+    assert summary["min_endpoint_rank"] == 6 and summary["min_hessian_eigenvalue"] > 0
+    assert summary["max_endpoint"] <= cfg["endpoint_atol"]
+    assert summary["uncertainty_ratio"] <= cfg["cell_linear_rtol"]
+    assert summary["diagonal_max"] == 0.0
+    assert summary["symmetrized"] == pytest.approx(summary["eerd"], rel=2e-15, abs=0)
+
+
+@pytest.mark.parametrize("beta", (0, 1))
+@pytest.mark.parametrize("method", METHODS)
+def test_scalar_regression(cfg, beta, method):
+    def measure_at(k, eps):
+        row, _, pairs = scalar_cell(cfg, k, beta, eps, method)
+        assert [(p["source"], p["target"]) for p in pairs] == list(product(range(4), repeat=2))
+        assert row["prefix_error"] < 1e-14 and row["max_endpoint"] < 1e-14
+        return row
+
+    fine, coarse = 1e-4, 1e-3
+    linear = measure_at(0.0, fine)
+    assert linear["eerd"] < 1e-34
+    assert regression(linear)["regression_check"]
+
+    small = measure_at(1.0, fine)
+    large = measure_at(1.0, coarse)
+    check = regression(small)
+    assert check["regression_check"], check
+    # Independently cancel the O(eps) term without using its analytic coefficient.
+    # The remaining extrapolation error is O(fine * coarse).
+    limit = (coarse * small["quartic"] - fine * large["quartic"]) / (coarse - fine)
+    expected = ((16, 12, 12), (32, 16, 12))[beta][METHODS.index(method)] / 27
+    assert check["prediction"] == expected
+    assert limit == pytest.approx(expected, rel=0, abs=1e-5)
 
 
 def test_reduced_and_general_kkt(cfg):

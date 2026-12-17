@@ -148,33 +148,56 @@ def scalar_cell(cfg, k, beta, eps, method):
     )
 
 
+def regression(row):
+    """Compare a completed cell to the independent expansion in docs/arm.md."""
+    eps = row["epsilon"]
+    if row["kappa"] == 0:
+        # Roundoff in an O(eps) assignment contributes squared error.
+        return {"prediction": 0.0, "regression_check": bool(0 <= row["eerd"] <= 1e-26 * eps**2)}
+    if row["kappa"] != 1 or row["beta"] not in (0, 1):
+        raise ValueError("The expansion is defined for kappa=1 and beta in {0, 1}")
+
+    # Q = EERD / eps**4 = C0 + C1*eps + O(eps**2). The biased law
+    # need not cancel odd powers. Keep C0 alone as the plotted limit.
+    beta = int(row["beta"])
+    numerator, biased_slope = {
+        "direct": ((16, 32), -352 / 243),
+        "straight": ((12, 16), 80 / 729),
+        "mean": ((12, 12), 0.0),
+    }[row["method"]]
+    limit = numerator[beta] / 27
+    slope = beta * biased_slope
+    remainder = row["quartic"] - (limit + eps * slope)
+    return {
+        "prediction": limit,
+        "predicted_quartic_slope": slope,
+        "quartic_remainder": remainder,
+        "regression_check": bool(abs(remainder) <= 1e-6) if eps == 1e-4 else None,
+    }
+
+
 def run_scalar(cfg, out):
     rows, flags = [], []
     for k, beta, eps, method in product((0.0, 1.0), (0, 1), cfg["scalar_scales"], METHODS):
         cell = f"k{int(k)}-b{beta}-{eps}-{method}"
         try:
             row, queries, pairs = scalar_cell(cfg, k, beta, eps, method)
-            # The regression limits are consulted only after all fresh solves.
-            expected = (
-                0.0 if k == 0 else ((16, 12, 12), (32, 16, 12))[beta][METHODS.index(method)] / 27
-            )
-            agrees = (
-                row["eerd"] <= 1e-26 * eps**2
-                if k == 0
-                else eps != 1e-4 or abs(row["quartic"] - expected) < 1e-4
-            )
+            row.update(regression(row))
             valid = (
                 row["max_endpoint"] < cfg["endpoint_atol"]
                 and row["prefix_error"] < cfg["endpoint_atol"]
                 and row["eerd"] >= 0
             )
-            row.update(
-                status="resolved" if valid else "unresolved",
-                prediction=expected,
-                regression_check=agrees if k == 0 or eps == 1e-4 else None,
-            )
-            if not (valid and agrees):
-                flags.append(f"{cell} mismatch")
+            row["status"] = "resolved" if valid else "unresolved"
+            if not valid:
+                flags.append(f"{cell} unresolved")
+            if row["regression_check"] is False:
+                detail = (
+                    f"quartic remainder {row['quartic_remainder']:.8g}"
+                    if k
+                    else f"EERD {row['eerd']:.8g}"
+                )
+                flags.append(f"{cell} regression mismatch, {detail}")
             write_json(out / "cells" / (cell + ".json"), dict(queries=queries, pairs=pairs))
         except (ArithmeticError, np.linalg.LinAlgError) as exc:
             flags.append(f"{cell} {exc}")

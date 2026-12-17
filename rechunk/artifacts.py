@@ -41,9 +41,8 @@ def receipt(path, ident, mode="full"):
         raise ValueError(f"Stale completion {path}")
     if mode != "quick":
         for name, expected in done["files"].items():
-            if mode == "small" and (
-                name.endswith((".pt", ".gz", ".npz")) or name.startswith("models/")
-            ):
+            # The compact transfer includes JSON histories under models/ as well.
+            if mode == "small" and name.endswith((".pt", ".gz", ".npz")):
                 continue
             if sha256(path / name) != expected:
                 raise ValueError(f"Corrupt artifact {path / name}")

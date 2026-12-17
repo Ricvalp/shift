@@ -69,13 +69,30 @@ def errors(h, ref, scale):
     )
 
 
+def _history_chunks(ep, t, horizon):
+    prior = ep.actions[t[t > 0] - 1]
+    if t[0] == 0:
+        prior = np.vstack((ep.obs[0, :2], prior))
+    h = np.column_stack((ep.obs[np.maximum(0, t - 1)], ep.obs[t], prior))
+    return h, ep.actions[t[:, None] + np.arange(horizon)]
+
+
+def policy_windows(demo, horizon):
+    """Every complete action chunk, including the reset and any final unpaired command."""
+    if horizon <= 0 or len(demo.obs) not in (len(demo.actions), len(demo.actions) + 1):
+        raise ValueError("Invalid policy timeline")
+    t = np.arange(len(demo.actions) - horizon + 1)
+    if not len(t):
+        raise ValueError("No complete policy windows")
+    return _history_chunks(demo, t, horizon)
+
+
 def transitions(ep, horizon, reset=False):
-    """Return all starts with a real observation through start+horizon."""
+    """Return only starts with a real observation through start+horizon."""
+    if len(ep.obs) != len(ep.actions) + 1:
+        raise ValueError("Dynamics transitions require recorded successors")
     t = np.arange(0 if reset else 1, len(ep.actions) - horizon + 1)
     if not len(t):
         return None
-    prior = ep.actions[t[t > 0] - 1]
-    if reset:
-        prior = np.vstack((ep.obs[0, :2], prior))
-    h = np.column_stack((ep.obs[np.maximum(0, t - 1)], ep.obs[t], prior))
-    return h, ep.actions[t[:, None] + np.arange(horizon)], ep.obs[t + horizon], t
+    h, u = _history_chunks(ep, t, horizon)
+    return h, u, ep.obs[t + horizon], t

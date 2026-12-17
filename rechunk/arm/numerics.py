@@ -67,15 +67,43 @@ def objective(theta, h, r, source):
     )
 
 
+def _armijo(r, delta, grad, residual, trial, scale, hessian, order):
+    """Test sufficient decrease at the actual floating-point displacement.
+
+    Subtracting residuals avoids one cancellation, but rounding each residual
+    before subtraction can still reverse the sign. Near the Armijo boundary
+    integrate the true curvature, including the nonstationary linear term.
+    """
+    linear = grad @ delta
+    required = 1e-4 * linear
+    raw = (trial - residual) @ (trial + residual)
+    # This scale selects the evaluator. It never relaxes sufficient decrease.
+    resolution = 32 * EPS * max(scale**2, residual @ residual, trial @ trial)
+    ambiguous = abs(raw - required) <= resolution
+    change = linear + integral(hessian, r, delta, order) if ambiguous else raw
+    return {
+        "raw_change": raw,
+        "resolution": resolution,
+        "integrated": bool(ambiguous),
+        "change": change,
+        "required": required,
+        "accepted": bool(linear < 0 and change <= required),
+    }
+
+
 def project(theta, h, source, initial, settings, cfg, log):
     """Newton on a local fiber. Stop in coordinate units at the float64 scale.
 
     The first step is always attempted unless the gradient is exactly zero.
     A small objective or gradient in absolute units is *never* a stop criterion.
-    The merit test uses differences of residual vectors. In the roundoff region
-    the objective cannot discriminate iterates, so attempt undamped Newton and
-    retain the iterate with smallest estimated coordinate correction.
+    Resolve tiny objective changes by Taylor integration. At coordinate
+    roundoff attempt undamped Newton and retain the iterate with smallest
+    estimated coordinate correction.
     """
+
+    def along(s):
+        return objective(theta, h, s, source)[2]
+
     r = initial.copy()
     scale = max(np.linalg.norm(h), np.linalg.norm(initial), np.linalg.norm(source))
     tol = settings["newton_ulps"] * EPS * scale
@@ -106,18 +134,16 @@ def project(theta, h, source, initial, settings, cfg, log):
             r = r + step
             continue
         residual = plant.embed(theta, h, r) - source
+        entry["line_search"] = []
         for backtrack in range(cfg["backtracks"]):
             alpha = 2.0 ** (-backtrack)
             candidate = r + alpha * step
             trial = plant.embed(theta, h, candidate) - source
-            change = (trial - residual) @ (trial + residual)
-            # When subtraction is inconclusive, require genuine progress in
-            # stationarity as well as a roundoff-scale allowance on cost.
-            ok = change <= 1e-4 * alpha * (grad @ step)
-            if not ok and change <= 32 * EPS * scale**2:
-                trial_grad = objective(theta, h, candidate, source)[1]
-                ok = np.linalg.norm(trial_grad) < 0.9 * np.linalg.norm(grad)
-            if ok:
+            check = _armijo(
+                r, candidate - r, grad, residual, trial, scale, along, settings["order"]
+            )
+            entry["line_search"].append({"alpha": alpha, **check})
+            if check["accepted"]:
                 r = candidate
                 entry["alpha"] = alpha
                 break

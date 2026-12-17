@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..io import atomic, digest, read_json, seed, write_csv, write_json, write_text
+from ..io import digest, read_json, seed, write_csv, write_json, write_text
 
 ERRORS = (
     "pusher_px",
@@ -524,75 +524,64 @@ def _figure(out, samples, tag):
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
 
+    from ..figure_style import DOUBLE, paper_style, save_figure
+    from .figures import write_caption
+
     styles = {"direct": ("#D55E00", "x", "Direct"), "lift": ("#0072B2", "o", "ReCHUNK")}
-    fig = Figure(figsize=(8, 7.3), layout="constrained")
-    axes = fig.subplots(2, 2, sharex=True, sharey=True)
-    plotted = [r for r in samples if r["measured"] and r["accepted"] and r["predicted"] is not None]
-    for i, cond in enumerate(("natural", "assisted")):
-        for j, k in enumerate((4, 8)):
-            ax = axes[j, i]
-            panel = [r for r in plotted if r["condition"] == cond and r["horizon"] == k]
-            all_rows = [r for r in samples if r["condition"] == cond and r["horizon"] == k]
-            for method, (color, marker, _) in styles.items():
-                points = [r for r in panel if r["method"] == method]
-                if points:
-                    ax.scatter(
-                        [r["predicted"] for r in points],
-                        [r["delta"] for r in points],
-                        s=26,
-                        linewidth=1.1,
-                        marker=marker,
-                        alpha=0.72,
-                        color=color,
-                    )
-            ax.axhline(0, color="0.35", lw=0.85, zorder=-1)
-            ax.axvline(0, color="0.35", lw=0.85, zorder=-1)
-            ax.grid(color="0.92", lw=0.65)
-            ax.set_axisbelow(True)
-            ax.set_title(f"{cond.capitalize()} · {k} steps", fontsize=11, loc="left")
-            accepted = sum(r["accepted"] for r in all_rows)
-            ax.text(
-                0.02,
-                0.98,
-                f"{len(panel)} measured / {accepted} accepted / {len(all_rows)} attempted",
-                ha="left",
-                va="top",
-                fontsize=8,
-                transform=ax.transAxes,
-                bbox=dict(facecolor="white", alpha=0.8, edgecolor="none"),
-            )
-            if not panel:
-                ax.text(
-                    0.5,
-                    0.42,
-                    "No measurable accepted corrections",
-                    fontsize=9,
-                    transform=ax.transAxes,
-                    ha="center",
-                    bbox=dict(facecolor="white", edgecolor="none"),
-                )
-    xlim, ylim = axes[0, 0].get_xlim(), axes[0, 0].get_ylim()
-    lo = min(xlim[0], ylim[0])
-    hi = max(xlim[1], ylim[1])
-    for ax in axes.flat:
-        ax.plot([lo, hi], [lo, hi], linestyle="--", color="0.5", lw=0.85, zorder=-1)
-        ax.set(xlim=(lo, hi), ylim=(lo, hi), aspect="equal")
-    fig.supxlabel("Predicted reduction in standardized pose RMS", fontsize=10)
-    fig.supylabel("Simulator reduction in standardized pose RMS", fontsize=10)
-    title = "Preliminary physical screen" if tag["profile"] == "pilot" else "Physical screen"
-    fig.suptitle(
-        f"{title}  ·  {tag['condition_data']}  ·  $N_{{policy}}=1$, $N_{{WM}}={tag['N_WM']}$",
-        fontsize=12,
-    )
-    handles = [
-        Line2D([], [], linestyle="none", color=c, marker=s, label=label)
-        for c, s, label in styles.values()
+    stem = "ReCHUNK-physical-check"
+    notes = [
+        "Positive reductions indicate smaller standardized pose errors than unchanged controls.",
+        "Only accepted corrections with both predicted and measured reductions are plotted.",
     ]
-    handles.append(Line2D([], [], color="0.5", linestyle="--", label="Agreement"))
-    fig.legend(handles=handles, loc="outside lower center", ncols=3, fontsize=9, frameon=False)
-    for ext in ("pdf", "png"):
-        with atomic(out / f"ReCHUNK-physical-check.{ext}") as temp:
-            fig.savefig(temp, dpi=320, bbox_inches="tight")
+    with paper_style():
+        fig = Figure(figsize=(DOUBLE, 6.95), layout="constrained")
+        axes = fig.subplots(2, 2, sharex=True, sharey=True)
+        for j, k in enumerate((4, 8)):
+            for i, cond in enumerate(("natural", "assisted")):
+                ax = axes[j, i]
+                rows = [r for r in samples if r["condition"] == cond and r["horizon"] == k]
+                panel = [
+                    r
+                    for r in rows
+                    if r["measured"] and r["accepted"] and r["predicted"] is not None
+                ]
+                for method, (color, marker, _) in styles.items():
+                    points = [r for r in panel if r["method"] == method]
+                    if points:
+                        ax.scatter(
+                            [r["predicted"] for r in points],
+                            [r["delta"] for r in points],
+                            s=26,
+                            linewidth=1.3,
+                            marker=marker,
+                            alpha=0.75,
+                            color=color,
+                        )
+                ax.axhline(0, color="0.55", lw=1.0, zorder=-1)
+                ax.axvline(0, color="0.55", lw=1.0, zorder=-1)
+                label = f"({'abcd'[2 * j + i]}) {cond.capitalize()}, {k} steps"
+                ax.set_xlabel(f"{label} ($n={len(panel)}$)")
+                accepted = sum(r["accepted"] for r in rows)
+                notes.append(
+                    f"{label}, {len(panel)} plotted, {accepted} accepted, {len(rows)} attempted."
+                )
+        xlim, ylim = axes[0, 0].get_xlim(), axes[0, 0].get_ylim()
+        lo = min(xlim[0], ylim[0])
+        hi = max(xlim[1], ylim[1])
+        agreement = {"color": "0.35", "linestyle": "--", "lw": 1.4}
+        for ax in axes.flat:
+            ax.plot([lo, hi], [lo, hi], zorder=-1, **agreement)
+            ax.set(xlim=(lo, hi), ylim=(lo, hi), aspect="equal")
+        fig.supxlabel("Predicted reduction in standardized pose RMS", fontsize=10)
+        fig.supylabel("Simulator reduction in standardized pose RMS", fontsize=10)
+        handles = [
+            Line2D([], [], linestyle="none", color=c, marker=s, label=label)
+            for c, s, label in styles.values()
+        ]
+        handles.append(Line2D([], [], label="Agreement", **agreement))
+        fig.legend(handles=handles, loc="outside upper center", ncols=3, frameon=False)
+        save_figure(fig, out, stem)
+    write_caption(out, stem, tag, *notes)
 
 
 def _number(value):
@@ -784,7 +773,9 @@ def summarize(m: dict, root: Path, out: Path, through: str):
             through=through,
             manifest=m["manifest"],
             warnings=warnings,
+            drift=[r for r in drift if r["phase"] == "all"],
             acceptance=_overall(teachers),
+            rejection_reasons=_overall(reasons),
             physical=summary,
             paired=paired,
             shared_anchor_calls=sum(r["shared_anchor_calls"] for r in attempts),

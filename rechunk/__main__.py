@@ -2,9 +2,12 @@
 
 import argparse
 import importlib
+from contextlib import nullcontext
 from pathlib import Path
-from . import design, doctor, pusht, scheduler
+
+from . import design, doctor, pusht, scheduler, tracking
 from .artifacts import receipt, transaction
+from .figure_style import export_mode
 from .io import ROOT, code_id, digest, read_json, versions, write_json
 
 
@@ -37,9 +40,12 @@ def local(a):
         device="cpu",
         precision="float64",
     )
+    if a.command == "plot":
+        meta["paper"] = a.paper
     ident = digest([meta, parent])
     package = importlib.import_module("rechunk." + name)
-    with transaction(a.out, ident, meta, parent, a.resume):
+    mode = export_mode(a.paper) if a.command == "plot" else nullcontext()
+    with mode, transaction(a.out, ident, meta, parent, a.resume):
         if a.command == "plot":
             package.plot(a.source, a.out)
         else:
@@ -87,10 +93,31 @@ def recorded(a):
         from .runner import execute
 
         execute(m, a)
+    elif a.command == "log-saved":
+        from .study.saved_tracking import publish
+
+        publish(m, a.source, tracking.mode(a), figures=a.wandb_figures)
     elif a.command == "aggregate":
         from .study.report import aggregate
 
-        aggregate(m, a.root, a.out, a.through, a.resume)
+        selected = tracking.mode(a)
+        if a.wandb_figures and selected == "disabled":
+            raise ValueError("--wandb-figures requires W&B offline or online mode")
+        tracking.preflight(selected)
+        aggregate(m, a.root, a.out, a.through, a.resume, paper=a.paper)
+        with tracking.session(selected, m, a.out, through=a.through) as tracker:
+            if tracker:
+                from .study.report_tracking import log_report
+
+                tracker.send(log_report, a.out, through=a.through, figures=a.wandb_figures)
+
+
+def _paper_option(parser):
+    parser.add_argument(
+        "--paper",
+        action="store_true",
+        help="Use LaTeX fonts and verify embedded Type 1 fonts in each PDF with pdffonts",
+    )
 
 
 def parser():
@@ -109,10 +136,12 @@ def parser():
             a.add_argument("--strict", action="store_true")
         else:
             a.add_argument("source", type=Path)
+            _paper_option(a)
     pusht.add_parser(actions)
-    for name in ("plan", "freeze", "status", "submit", "run", "aggregate"):
+    for name in ("plan", "freeze", "status", "submit", "run", "aggregate", "log-saved"):
         a = actions.add_parser(name)
-        a.add_argument("--root", type=Path, default=Path("runs/push"))
+        if name != "log-saved":
+            a.add_argument("--root", type=Path, default=Path("runs/push"))
         if name in ("plan", "freeze", "run", "submit"):
             a.add_argument("--data", type=Path, default=Path("data/pusht"))
         if name in ("plan", "freeze", "submit"):
@@ -141,6 +170,12 @@ def parser():
             a.add_argument("manifest", type=Path)
         if name in ("submit", "run", "aggregate"):
             a.add_argument("--resume", action="store_true")
+        if name in ("submit", "run", "aggregate", "log-saved"):
+            a.add_argument(
+                "--wandb",
+                choices=tracking.MODES,
+                help="Track training or a report. Defaults to RECHUNK_WANDB or disabled.",
+            )
         if name == "run":
             a.add_argument("stage", choices=design.STAGES)
             a.add_argument("--expected-manifest")
@@ -156,9 +191,20 @@ def parser():
             a.add_argument("stage", choices=(*design.STAGES, *design.GROUPS))
             a.add_argument("--full", action="store_true")
             a.add_argument("--indices", type=int, nargs="+")
+        if name == "log-saved":
+            a.add_argument(
+                "source", type=Path, help="Completed wm/base/post or aggregate directory"
+            )
+        if name in ("aggregate", "log-saved"):
+            a.add_argument(
+                "--wandb-figures",
+                action="store_true",
+                help="Include selected saved PNGs in the W&B report",
+            )
         if name == "aggregate":
             a.add_argument("--through", choices=("physical", "labels", "eval"), default="eval")
             a.add_argument("--out", type=Path, required=True)
+            _paper_option(a)
     return p
 
 

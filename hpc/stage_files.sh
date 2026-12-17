@@ -8,7 +8,7 @@ test -f data/pusht/SELECTED.json
 # Positive source list also includes untracked implementation files.
 rsync -a -s --exclude='__pycache__/' --exclude='*.pyc' --exclude='logs/' \
   --exclude='.*' rechunk configs tests scientific_checks docs hpc pyproject.toml \
-  requirements.txt requirements-pusht.txt README.md RUN_PHASE1.md "$dest/"
+  requirements.txt requirements-pusht.txt requirements-wandb.txt README.md RUN_PHASE1.md "$dest/"
 rsync -a -s .python-version "$dest/"
 rsync -a -s data/pusht/dataset data/pusht/audit data/pusht/selection.json \
   data/pusht/SELECTED.json "$dest/data/pusht/"

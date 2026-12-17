@@ -1,9 +1,12 @@
 """A single row implementation for interactive CPU runs and scheduled workers."""
 
 import os
-from .artifacts import receipt, transaction, statuses
+from contextlib import ExitStack
+
+from . import tracking
+from .artifacts import receipt, statuses, transaction
 from .design import lookup
-from .io import code_id, versions, seed
+from .io import code_id, seed, versions
 
 
 def execute(m, args):
@@ -50,15 +53,20 @@ def execute(m, args):
             folders.setdefault(by_id[p]["stage"], []).append(folder)
         meta = {k: v for k, v in m.items() if k not in ("rows", "evaluation")}
         meta.update(task=r, precision="float32 training/inference, float64 teacher and simulator")
-        with transaction(path, r["id"], meta, parents, args.resume):
-            dispatch(m, r, path, folders, ds)
+        selected_mode = tracking.mode(args) if stage in tracking.STAGES else "disabled"
+        tracking.preflight(selected_mode)
+        # Close W&B after the local receipt commits, including failed commits.
+        with ExitStack() as telemetry, transaction(path, r["id"], meta, parents, args.resume):
+            tracker = telemetry.enter_context(tracking.session(selected_mode, m, path, task=r))
+            dispatch(m, r, path, folders, ds, tracker=tracker)
         print("Completed", stage, r["index"], path)
 
 
-def dispatch(m, r, out, parents, ds):
+def dispatch(m, r, out, parents, ds, *, tracker=None):
     import torch
-    from .study.training import train, setup
+
     from .io import write_json
+    from .study.training import setup, train
 
     cfg, device = m["cfg"], m["eval_device"] if r["stage"] == "eval" else m["device"]
     stage, ref = r["stage"], r["ref"]
@@ -81,11 +89,19 @@ def dispatch(m, r, out, parents, ds):
     if stage == "wm":
         from .study.calibration import world
 
-        return world(cfg, out, key, device, ds)
+        return world(cfg, out, key, device, ds, tracker=tracker)
     ep = ds.reference(ref)
-    if stage == "base":
-        train(cfg, out, key, device, [ep])
-    elif stage == "bank":
+    if stage in ("base", "post"):
+        from .study.policy_data import policy_demonstration
+
+        demo = policy_demonstration(ds, ep)
+        if stage == "base":
+            return train(cfg, out, key, device, [demo], tracker=tracker)
+        from .study.post import post
+
+        banks = parents["screen"] + parents.get("labels", [])
+        return post(cfg, out, key, device, demo, get("base"), banks, tracker=tracker)
+    if stage == "bank":
         from .study.bank import bank
 
         bank(cfg, out, key, device, ep, get("base"), get("wm"))
@@ -97,10 +113,6 @@ def dispatch(m, r, out, parents, ds):
         from .study.physical import physical
 
         physical(cfg, out, ep, get("bank"), get("screen"))
-    elif stage == "post":
-        from .study.post import post
-
-        post(cfg, out, key, device, ep, get("base"), parents["screen"] + parents.get("labels", []))
     elif stage == "eval":
         from .study.evaluate import evaluate
 
