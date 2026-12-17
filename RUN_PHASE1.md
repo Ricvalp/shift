@@ -263,6 +263,8 @@ python -m rechunk status plans/pilot.json
 
 Check the pilot settings, requested resources and log directory. The total is **12 tasks in eight submissions**. The first gate uses five singleton tasks. The WM and base train independently. A dependent shared bank draws 64 prefixes per condition. The screen solves the first ten draws per condition plus a shared ten CCIL attempts. The physical job compares direct and lift to unchanged controls at K and B and through the suffix. This initial batch ends there.
 
+The [training schedule](docs/study.md#models-and-schedules) assigns 10,000 world-model and 5,000 base-policy updates to Pilot A. Pilot B adds 2,500 updates per distinct post-trained model. The plan prints totals across models, including up to 52,500 post-training updates in the default pilot. If a budget changes, preview the new plan and freeze it under a fresh filename if the previous manifest already exists.
+
 ```bash
 python -m rechunk submit plans/pilot.json diagnostic --partition "$PART" --cap 2
 squeue -u "$USER"
@@ -420,6 +422,8 @@ head -n 8 plans/full.txt
 | Post-training groups | 1 | 5 | 25 |
 | Evaluation shards | 3 | 130 | 650 |
 | Total tasks before reuse | 12 | 355 | 1755 |
+
+The full profile uses 40,000 updates per world model, 20,000 per base policy and 10,000 per distinct post-trained model. Across five references and five seeds the plan reports 200,000 world-model updates, 500,000 base updates and up to 5,250,000 post-training updates before deduplication. Each post-training job runs up to 21 models sequentially with the default controls. Check the first full-size job's throughput and checkpoint overhead against the configured 24-hour limit before expanding. Pilot timing uses smaller models and batches.
 
 Eight stage submissions cover each column before retries or partial reuse. The five-by-five design has 25,000 proposals **per condition**, 126,250 teacher attempts including the fixed screen and shared CCIL, 1,250 physical proposal branches before comparison, and 31,375 evaluation slots, including any missing phases. The slot budget is 25 × 5 draws × (1 nominal + 5 phases × (1 natural + 49 controlled)). Up to 22 policies including controls give 690,250 policy rollouts before deduplication. Recheck disk quotas, job caps and time using actual pilot accounting. The model, screen and label costs can be substantial. High-cost options are separate. For example `--equal-count` adds 14 pre-deduplication arms, `--strict` tightens the teacher, and a top-level JSON override containing `{"pulse":"impulse"}` selects the held-out profile. Specify `--override FILE` and a new `--manifest` in both plan and freeze. Other exposed keys include `label_shard`, `eval_shard`, `draws`, `episode_steps` and `added_fraction`. Seeds can be given as `--seeds 1 2 3 4 5`.
 

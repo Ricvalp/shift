@@ -12,7 +12,11 @@ The frozen extractor classifies training windows using unperturbed replay and se
 
 ## Models and schedules
 
-The full preset is [push.json](../configs/push.json). The pilot applies only the overrides in [pilot.json](../configs/pilot.json). Use CLI overrides to create another named immutable manifest. These are engineering budgets, with no measured optimum implied.
+The full preset is [push.json](../configs/push.json). The pilot applies only the overrides in [pilot.json](../configs/pilot.json). The budgets below are fixed optimizer updates per trained model, including warm-up. They are planning choices without a measured convergence guarantee.
+
+**Pilot A** uses the first selected episode and one seed to check world-model accuracy, policy prefix diversity, label yield and whether corrections reduce pose error in our local Push-T simulator. Review the first ten draws per condition before generating the remaining labels. **Pilot B** checks the matched post-training comparisons and closed-loop recovery on a small grid. The pilot cannot estimate variation across demonstrations or training seeds.
+
+**The full experiment** trains fresh models with the full architecture and budget. It crosses five reference demonstrations with five training seeds, keeping one demonstration per policy, and evaluates on a larger disturbance grid. Pilot measurements stay separate. If the planned protocol stays fixed, the same first reference can participate in the full experiment. If pilot outcomes inform scientific changes, reserve that reference for development. The current selection would then leave four fresh references.
 
 | Parameter | Pilot | Full |
 |---|---:|---:|
@@ -20,10 +24,14 @@ The full preset is [push.json](../configs/push.json). The pilot applies only the
 | Transformer blocks, width, heads | 2, 64, 4 | 6, 256, 8 |
 | Feedforward, history hidden width | 256, 64 | 1024, 256 |
 | Batch, warm-up, checkpoint interval | 64, 20, 50 | 256, 500, 500 |
-| WM, base, extra updates | 500, 250, 100 | 20000, 10000, 5000 |
+| World model updates per seed | 10,000 | 40,000 |
+| Base policy updates per reference and seed | 5,000 | 20,000 |
+| Post-training updates per distinct model | 2,500 | 10,000 |
 | Reference count × seed count | 1 × 1 | 5 × 5 |
 | Draws per proposal condition, screened first, remaining shard width | 64, 10, 18 | 1000, 25, 25 |
 | Evaluation phases, grid width, draws, shard width | 2, 3, 2, 14 | up to 5, 7, 5, 50 |
+
+The policy EMA starts at the initial network weights. With decay 0.999, the direct coefficient of those weights after \(n\) updates is \(0.999^n\). The revised pilot reduces this coefficient from about 78% at 250 updates to 0.67% at 5,000. Repeated sampling still draws from one demonstration. Inspect validation errors for the dynamics and check whether natural policy samples have collapsed before interpreting the teacher comparison.
 
 The reserved 100000 multi-demo update setting is inert in phase 1. All training uses float32, AdamW with learning rate 0.0003 times min(1, update/warm-up), weight decay 0.0001 and no dropout. Checkpoint the last step even off cadence. Run deterministically with TF32 disabled and seed Python, NumPy, torch, a minibatch generator and a separate flow noise generator. Restart files include optimizer, update, sampler, all RNG states, current parameters, policy EMA, losses, exposures and best WM when applicable. Restart only trusted local files. The parameter-only inference files use weights-only loading.
 

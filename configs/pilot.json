@@ -1,7 +1,7 @@
 {
   "seeds":[1],"refs":1,
   "architecture":{"blocks":2,"width":64,"heads":4,"ff":256,"encoder":64},
-  "wm_width":64,"batch":64,"wm_steps":500,"base_steps":250,"post_steps":100,
+  "wm_width":64,"batch":64,"wm_steps":10000,"base_steps":5000,"post_steps":2500,
   "warmup":20,"checkpoint":50,"proposals":64,"screen":10,"label_shard":18,
   "phases":["approach","contact"],"grid":[-1,0,1],"draws":2,"eval_shard":14
 }
