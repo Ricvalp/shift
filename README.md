@@ -2,6 +2,7 @@
 
 Start with [RUN_PHASE1.md](RUN_PHASE1.md) for the workstation and Peano sequence. No experiments run on import or installation. From this checkout, `python3 -B -m rechunk plan --software` previews an unbound pilot without training, simulation, submission or creating a manifest.
 
+- [Pendulum and differentiable pushing runs](docs/recovery.md) with [interactive motion playback](docs/playback.md)
 - [Two-link reference and supplements](docs/arm.md)
 - [ICML 2027 figure style, print sizes and PDF checks](results/ICML_FIGURES.md)
 - [Shared geometric solver](docs/geometry.md) and [planar illustration](docs/planar.md)

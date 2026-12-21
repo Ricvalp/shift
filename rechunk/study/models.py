@@ -27,10 +27,10 @@ class World(nn.Module):
 
 
 class Flow(nn.Module):
-    def __init__(self, H, width, heads, ff, encoder, blocks):
+    def __init__(self, H, width, heads, ff, encoder, blocks, obs_dim=12):
         super().__init__()
         self.horizon = H
-        self.obs = nn.Sequential(nn.Linear(12, encoder), nn.SiLU(), nn.Linear(encoder, width))
+        self.obs = nn.Sequential(nn.Linear(obs_dim, encoder), nn.SiLU(), nn.Linear(encoder, width))
         self.inp = nn.Linear(2, width)
         self.pos = nn.Parameter(torch.randn(1, H, width) * 0.02)
         self.register_buffer("freq", torch.exp(torch.linspace(0, math.log(1000), width // 2)))

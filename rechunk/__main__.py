@@ -121,6 +121,8 @@ def _paper_option(parser):
 
 
 def parser():
+    from .recovery.cli import add_parser as add_recovery
+
     p = argparse.ArgumentParser(prog="python -m rechunk")
     actions = p.add_subparsers(dest="command", required=True)
     doctor.arguments(actions.add_parser("doctor", help="Check installed versions offline"))
@@ -138,6 +140,7 @@ def parser():
             a.add_argument("source", type=Path)
             _paper_option(a)
     pusht.add_parser(actions)
+    add_recovery(actions)
     for name in ("plan", "freeze", "status", "submit", "run", "aggregate", "log-saved"):
         a = actions.add_parser(name)
         if name != "log-saved":
