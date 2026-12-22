@@ -91,6 +91,20 @@ For Pendulum a learned model can miss the recorded endpoint even under expert ac
 - `summary.csv` and `matched.csv` give one observation per method, start and horizon. `model_valid` measures construction yield. `valid_given_model` is the conditional replay success rate. `helped` is the useful fraction over all attempts. `operational_gain` includes zero for rejection. `benefit_given_model` covers accepted candidates. Columns ending in `_n` count measured values. `by-radius.csv` stratifies the same comparison. `all-restarts.csv` includes every candidate.
 - `bank.json`, `attempts.csv` and `candidates.jsonl` preserve the start, ordering, controls, rejection details and replay results. `one-step-ccil.csv` records the synthetic predecessor diagnostic. `reasons.csv` separates numerical failures from missed tolerances. The per-method movies prioritize the longest model-accepted segment with ties broken by start and restart order. A rejected candidate shown for diagnostic purposes is labeled in the file name.
 
+### Paired torque sensitivity test
+
+After completing the full Pendulum `exact` stage, run the [separate comparison](../experiments/pendulum_torque.py) from the repository root.
+
+```bash
+WANDB_PROJECT=shift python -m experiments.pendulum_torque \
+  --source runs/pendulum-full --out runs/pendulum-torque4 \
+  --workers 4 --wandb online --resume
+```
+
+This tests ReCHUNK with exact dynamics. The original demonstration, frozen BC, normalization by 3, 400 starts, endpoint tests, and numerical tolerances stay fixed. Only the lift and execution of its corrective commands get the wider ±4 range. The script verifies the ±3 reference and hashes its own source separately so the original study remains resumable. Use `--plan` to validate inputs without execution.
+
+Read `summary.csv` for paired gains and losses. The `any` row counts each start once across horizons. `gained_within_3` counts newly recovered starts with at least one successful returned sequence within ±3, even though the path used to construct it could exceed ±3. `pairs.csv` stores peak torques, errors, and upright-step gains. The one-step lower bound decreases conservatively by the action Lipschitz bound times the extra unit of torque. In `motion.html`, the ±3 panel shows the frozen BC fallback when the original solver rejected a correction. Keep this sensitivity test separate from comparisons where every method has the same torque budget.
+
 ## 1B · Differentiable planar pushing
 
 [Simulator and model notes](pushing_model.md) describe the compliant T geometry, goal, contact law, analytical derivatives and the two learned predictors. This task uses a velocity-controlled disk and a rigid T made of nine overlapping circular plates. The exact condition uses the same discrete physics as the evaluator. Standard and geometry-aware multi-step conditions replace the teacher's transition and Jacobian. The improved model changes both features and loss. Isolating those changes would require an additional ablation.
