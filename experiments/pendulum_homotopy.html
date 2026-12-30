@@ -1,0 +1,198 @@
+<div id="shift-pendulum-lift">
+  <style>
+    #shift-pendulum-lift { color:var(--foreground,CanvasText); --ex:color-mix(in srgb,var(--viz-series-1) 74%,var(--foreground)); --end:color-mix(in srgb,var(--viz-series-2) 76%,var(--foreground)); --active:color-mix(in srgb,var(--viz-series-3) 68%,var(--foreground)); font-variant-numeric:tabular-nums }
+    #shift-pendulum-lift .ph-pick { max-width:100%; min-width:0 }
+    #shift-pendulum-lift .ph-keys { display:flex; flex-wrap:wrap; gap:4px 18px; margin:12px 0 0 }
+    #shift-pendulum-lift .ph-keys span { display:inline-flex; align-items:center; gap:6px; white-space:nowrap }
+    #shift-pendulum-lift .ph-chart { width:100%; display:block; touch-action:pan-y; user-select:none; overflow:hidden }
+    #shift-pendulum-lift .ph-controls { display:grid; grid-template-columns:auto 1fr; gap:15px; align-items:center; margin-top:6px }
+    #shift-pendulum-lift .ph-measure { display:flex; justify-content:space-between; align-items:baseline; gap:8px }
+    #shift-pendulum-lift .ph-seek { min-width:0 }
+    #shift-pendulum-lift .ph-data { display:flex; flex-wrap:wrap; gap:2px 14px; align-items:baseline; margin:6px 0; min-height:20px }
+  </style>
+  <div class="viz-controls">
+    <label class="form-label ph-pick">
+      <select aria-label="Projection" class="form-select" id="ph-projection">
+        <option value="phase">Angle × angular velocity</option>
+        <option value="theta">Angle × torque</option>
+        <option value="omega">Angular velocity × torque</option>
+      </select>
+    </label>
+  </div>
+  <div class="ph-keys text-small">
+    <span><svg width="26" height="12" aria-hidden="true"><path d="M1 6H25" stroke="var(--ex)" stroke-width="2.6" stroke-dasharray="6 3"/></svg>Expert · s = 0</span>
+    <span><svg width="26" height="12" aria-hidden="true"><path d="M1 6H25" stroke="var(--end)" stroke-width="2.6"/><circle cx="13" cy="6" r="3.7" fill="var(--end)"/></svg>Correction · s = 1</span>
+    <span><svg width="26" height="12" aria-hidden="true"><path d="M1 6H25" stroke="var(--active)" stroke-width="3.4"/><circle cx="13" cy="6" r="4.3" fill="var(--active)"/></svg><output id="ph-label" for="ph-slider">s = 0.50</output></span>
+  </div>
+  <svg class="ph-chart" role="img" aria-label="Pendulum phase portrait for one 64-action horizontal lift"></svg>
+  <div class="ph-controls">
+    <button id="ph-play" type="button" class="btn btn-primary">Play</button>
+    <label class="ph-seek">
+      <span class="ph-measure text-small"><span>0 · Expert</span><span>1 · Correction</span></span>
+      <input id="ph-slider" type="range" min="0" max="100" step="1" value="50" class="form-range" aria-label="Homotopy parameter s">
+    </label>
+  </div>
+  <div class="ph-data text-small" aria-live="polite"></div>
+  <script type="application/json" id="ph-samples">LIFT_DATA</script>
+  <script>
+    (() => {
+      const root = document.getElementById("shift-pendulum-lift");
+      const get = selector => root.querySelector(selector);
+      const svg = get(".ph-chart"), slider = get("#ph-slider"), label = get("#ph-label");
+      const button = get("#ph-play"), select = get("#ph-projection"), data = get(".ph-data");
+      const {x, u, s, target} = JSON.parse(get("#ph-samples").textContent);
+      const NS = "http://www.w3.org/2000/svg";
+      const fmt = (n,dec=2) => n.toFixed(dec).replace("-", "−");
+      const node = (tag,attrs,txt,parent=svg) => {
+        const el = document.createElementNS(NS,tag);
+        for(const [name,value] of Object.entries(attrs)) el.setAttribute(name,value);
+        if(txt!=null) el.textContent = txt;
+        parent.append(el);
+        return el;
+      };
+      const text = (px,py,str,extra={}) => node("text",{x:px,y:py,fill:"currentColor","font-size":12,"text-anchor":"middle",...extra},str);
+      const stroke = (points, color, width, extra={}) => node("polyline",{
+        points:points.map(p=>p.join(",")).join(" "),fill:"none",stroke:color,
+        "stroke-width":width,"stroke-linecap":"round","stroke-linejoin":"round",...extra
+      });
+      const dot = ([cx,cy],r,fill) => node("circle",{cx,cy,r,fill,stroke:"var(--background,Canvas)","stroke-width":1.2});
+      const arrow = (p,k,color) => {
+        const [cx,cy] = p[k];
+        const a = Math.atan2(p[k+1][1]-p[k-1][1],p[k+1][0]-p[k-1][0])*180/Math.PI;
+        node("path",{d:"M6 0 L-5 -4.5 L-3 0 L-5 4.5 Z",fill:color,transform:"translate("+cx+" "+cy+") rotate("+a+")"});
+      };
+      const title = ["Angle θ (rad)", "Angular velocity ω (rad/s)", "Torque u"];
+      const extents = [[-1.17,1.44],[-2.35,3.83],[-3.4,3.4]];
+      const ticks = [[-1,-.5,0,.5,1],[-2,-1,0,1,2,3],[-3,-2,-1,0,1,2,3]];
+      let all, markers, points, active, width=0, phase, timer=null, selected=null, pristine=true;
+      function project(){
+        width = Math.floor(svg.getBoundingClientRect().width);
+        if(!width) return;
+        const mobile = width<470, h = Math.round(Math.max(310, Math.min(515,width*.68)));
+        const left=mobile?44:57, right=width-13, top=13, bottom=h-46;
+        svg.setAttribute("height",h);
+        svg.replaceChildren();
+        phase = select.value==="phase";
+        const vx=select.value==="omega"?1:0, vy=phase?1:2;
+        svg.setAttribute("aria-label", title[vx]+" versus "+title[vy]+", 64-action lift");
+        const pos=(k,v)=>(v-extents[k][0])/(extents[k][1]-extents[k][0]);
+        const X=v=>left+pos(vx,v)*(right-left);
+        const Y=v=>bottom-pos(vy,v)*(bottom-top);
+        all=x.map((states,i)=>(phase?states:states.slice(0,-1)).map((q,k)=>[X(q[vx]),Y(phase?q[1]:u[i][k])]));
+        for(const v of ticks[vx]){
+          if(mobile && vx===0 && !Number.isInteger(v)) continue;
+          stroke([[X(v),top],[X(v),bottom]],"currentColor",.8,{opacity:v===0?.19:.1});
+          text(X(v),bottom+18,String(v).replace("-","−"));
+        }
+        for(const v of ticks[vy]){
+          const cap=!phase&&Math.abs(v)===3;
+          stroke([[left,Y(v)],[right,Y(v)]],"currentColor",cap?1.3:.8,{opacity:cap?.45:v===0?.19:.1,"stroke-dasharray":cap?"5 5":"none"});
+          text(left-8,Y(v)+4,String(v).replace("-","−"),{"text-anchor":"end"});
+        }
+        stroke([[left,top],[left,bottom],[right,bottom]],"currentColor",1,{opacity:.65});
+        text((left+right)/2,h-7,title[vx],{"font-size":13});
+        const mid=(top+bottom)/2;
+        text(13,mid,title[vy],{"font-size":13,transform:"rotate(-90 13 "+mid+")"});
+        if(phase){
+          for(let k=0;k<64;k+=8) stroke(all.map(p=>p[k]),"currentColor",1,{opacity:k?.26:.48,"stroke-dasharray":k?"1 4":"4 4"});
+        }
+        for(let i=10;i<100;i+=10) stroke(all[i],"currentColor",.95,{opacity:phase?.17:.12});
+        const ex="var(--ex)",end="var(--end)";
+        stroke(all[0],ex,2.4,{"stroke-dasharray":"7 4"});
+        stroke(all[100],end,2.4);
+        active=node("g",{});
+        dot(all[0][0],4.6,ex);
+        dot(all[100][0],4.6,end);
+        if(phase){
+          const [tx,ty]=[X(target[0]),Y(target[1])];
+          node("path",{d:"M0 -6 L6 0 L0 6 L-6 0 Z",fill:"currentColor",stroke:"var(--background,Canvas)","stroke-width":1,transform:"translate("+tx+" "+ty+")"});
+          text(tx+2,ty+22,mobile?"Target":"Shared target",{"text-anchor":"end"});
+          for(const [i,t,c] of [[0,"Expert start",ex],[100,"Perturbed start",end]]){
+            const [px,py]=all[i][0];
+            text(px+10,py+4,t,{"text-anchor":"start",fill:c});
+          }
+        }
+        markers=node("g",{"pointer-events":"none"});
+        paint();
+      }
+      function paint(){
+        if(!all) return;
+        const i=slider.valueAsNumber, p=all[i], col=i===0?"var(--ex)":i===100?"var(--end)":"var(--active)";
+        label.textContent="s = "+fmt(s[i]);
+        slider.setAttribute("aria-valuetext",fmt(s[i]));
+        label.previousElementSibling.style.color=col;
+        label.previousElementSibling.firstChild.setAttribute("stroke",col);
+        label.previousElementSibling.lastChild.setAttribute("fill",col);
+        active.replaceChildren();
+        const layer=node("g",{},null,active);
+        layer.append(stroke(p,col,3.4,i===0?{"stroke-dasharray":"7 4"}:{}));
+        if(phase){
+          for(const k of [25,43]) layer.append(arrow(p,k,col));
+        }else{
+          for(const [cx,cy] of p) node("circle",{cx,cy,r:2.05,fill:col},null,layer);
+        }
+        layer.append(dot(p[0],6.1,col));
+        points=p;
+        inspect(selected);
+      }
+      function inspect(k){
+        selected=k;
+        markers.replaceChildren();
+        const i = slider.valueAsNumber, j=k??0;
+        if(k!=null){
+          markers.append(stroke(all.map(curve=>curve[j]),"currentColor",1.25,{"stroke-dasharray":"2 3",opacity:.78}));
+          markers.append(dot(all[0][j],4.2,"var(--ex)"),dot(all[100][j],4.2,"var(--end)"),dot(points[j],5.4,"currentColor"));
+        }
+        const cells=[j===0?"Start · k = 0":"Step k = "+j, "θ = "+fmt(x[i][j][0],3)+" rad", "ω = "+fmt(x[i][j][1],3)+" rad/s"];
+        if(j<u[i].length) cells.push("u = "+fmt(u[i][j],3));
+        data.replaceChildren(...cells.map(t=>{const el=document.createElement("span");el.textContent=t;return el}));
+      }
+      function store(){
+        window.openai?.setWidgetState?.({modelContent:{s:slider.valueAsNumber/100,projection:select.value},privateContent:null})?.catch(()=>{});
+      }
+      function stop(){
+        clearInterval(timer);timer=null;
+        button.textContent="Play";data.setAttribute("aria-live","polite");
+      }
+      function restore(state){
+        const m=state?.modelContent;
+        if(!m) return;
+        stop();
+        if(Number.isFinite(m.s)&&m.s>=0&&m.s<=1){ slider.value=Math.round(m.s*100); pristine=false }
+        if(["phase","theta","omega"].includes(m.projection)) select.value=m.projection;
+        selected=null;project();
+      }
+      button.onclick=()=>{
+        if(timer!=null){stop();store();return}
+        if(slider.valueAsNumber===100 || pristine) slider.value=0;
+        pristine=false;
+        selected=null;button.textContent="Pause";data.setAttribute("aria-live","off");paint();
+        timer=setInterval(()=>{
+          slider.value=slider.valueAsNumber+1;
+          paint();
+          if(slider.valueAsNumber===100){stop();store()}
+        },60);
+      };
+      slider.oninput=()=>{stop();pristine=false;selected=null;paint()};
+      slider.onchange=store;
+      select.onchange=()=>{stop();selected=null;project();store()};
+      svg.onpointermove=e=>{
+        if(timer!=null || !points) return;
+        const box=svg.getBoundingClientRect();
+        let best=28,k=null;
+        points.forEach(([px,py],j)=>{
+          const d=Math.hypot(e.clientX-box.left-px,e.clientY-box.top-py);
+          if(d<best){best=d;k=j}
+        });
+        if(k!==selected) inspect(k);
+      };
+      svg.onpointerleave=()=>{if(selected!=null) inspect(null)};
+      window.addEventListener("openai:set_globals",e=>restore(e.detail?.globals?.widgetState));
+      window.addEventListener("pagehide",stop);
+      const resize=new ResizeObserver(()=>{if(Math.floor(svg.getBoundingClientRect().width)!==width) project()});
+      resize.observe(svg);
+      project();
+      restore(window.openai?.widgetState);
+    })();
+  </script>
+</div>

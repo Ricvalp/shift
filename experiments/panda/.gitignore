@@ -1,0 +1,4 @@
+!data/
+data/*
+!data/scene.zip
+!data/panda.npz
