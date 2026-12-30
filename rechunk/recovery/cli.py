@@ -85,6 +85,16 @@ def add_parser(actions):
     p.add_argument("--seed", type=int, default=3321, help="Fit seed (data split is separate)")
     p.add_argument("--config", type=Path, help="JSON overrides to the selected profile")
     p.add_argument(
+        "--shooting",
+        action="store_true",
+        help="Add bounded shooting and the two shared-start policies to planar pushing",
+    )
+    p.add_argument(
+        "--reuse-from",
+        type=Path,
+        help="With --shooting, import frozen inputs from a completed pushing run into a new output",
+    )
+    p.add_argument(
         "--device", choices=["cpu", "cuda"], default="cpu", help="Training and policy device"
     )
     p.add_argument("--wandb", choices=tracking.MODES)
@@ -125,6 +135,13 @@ def resolve(a, module):
     }
     if a.profile == "pilot":
         cfg.update(PILOT[a.task])
+    shooting = getattr(a, "shooting", False)
+    if getattr(a, "reuse_from", None) and not shooting:
+        raise ValueError("--reuse-from requires --shooting")
+    if shooting:
+        if a.task != "pushing":
+            raise ValueError("--shooting extends pushing only. Pendulum already includes shooting.")
+        cfg.update(restarts=8, lm_steps=50)
     changes = read_json(a.config) if a.config else {}
     if not isinstance(changes, dict) or changes.keys() - cfg.keys():
         raise ValueError(f"Expected JSON mapping with keys from {sorted(cfg)}")
@@ -157,7 +174,7 @@ def resolve(a, module):
     if a.task == "pendulum":
         if sorted(cfg["horizons"]) != cfg["horizons"] or max(cfg["horizons"]) >= cfg["frames"]:
             raise ValueError("Require strictly increasing horizons shorter than frames")
-        if any(type(n) != int or n <= 0 for n in cfg["horizons"] + cfg["counts"]):
+        if any(type(n) is not int or n <= 0 for n in cfg["horizons"] + cfg["counts"]):
             raise ValueError("Invalid count or horizon")
         if min(cfg["radii"]) <= 0 or cfg["grid_anchors"] > cfg["anchors"]:
             raise ValueError("Use positive radii and grid_anchors <= anchors")
@@ -229,22 +246,8 @@ def execute(a):
         selected = [list(grid)[a.index]]
     if selected and set(selected) - grid.keys() - {"base"}:
         raise ValueError(f"Unknown cells. Choose from base, {', '.join(grid)}")
-    if a.plan:
-        import json
-
-        print(json.dumps(cfg, indent=2))
-        for index, name in enumerate(grid):
-            print(index, name)
-        return
-    mode = tracking.mode(a)
-    tracking.preflight(mode)
-    import torch
-
-    torch.set_num_threads(1)
-    if a.device == "cuda" and not torch.cuda.is_available():
-        raise ValueError("CUDA unavailable")
-    if a.device == "cuda":
-        torch.backends.cuda.matmul.allow_tf32 = False
+    if a.plan and not a.reuse_from:
+        return _plan(cfg, grid)
     meta = dict(
         experiment=a.task,
         profile=a.profile,
@@ -261,6 +264,22 @@ def execute(a):
     if cfg.get("historical_starts"):
         meta["historical_sha256"] = sha256(cfg["historical_starts"])
     root = a.out
+    if a.reuse_from:
+        from .reuse import inspect_source
+
+        meta["reuse"] = inspect_source(a.reuse_from, root, meta)
+        print(f"Verified frozen inputs from {a.reuse_from}", flush=True)
+        if a.plan:
+            return _plan(cfg, grid)
+    mode = tracking.mode(a)
+    tracking.preflight(mode)
+    import torch
+
+    torch.set_num_threads(1)
+    if a.device == "cuda" and not torch.cuda.is_available():
+        raise ValueError("CUDA unavailable")
+    if a.device == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = False
     with lock(root):
         if (root / "manifest.json").exists():
             if read_json(root / "manifest.json") != meta or not a.resume:
@@ -273,15 +292,32 @@ def execute(a):
             write_json(root / "manifest.json", meta)
     meta["group"] = f"{a.task}-{a.profile}-{digest(meta)[:10]}"
     print(f"{meta['group']} · {mode} tracking · {root}", flush=True)
-    parent = _stage(root, meta, "base", {}, mode, a.resume)
+    parent = _stage(root, meta, "base", {}, mode, a.resume, source=a.reuse_from)
     for name in grid:
         if selected and name not in selected:
             continue
-        _stage(root, meta, name, {"base": parent}, mode, a.resume, workers=a.workers)
+        _stage(
+            root,
+            meta,
+            name,
+            {"base": parent},
+            mode,
+            a.resume,
+            workers=a.workers,
+            source=a.reuse_from,
+        )
     collect(root, meta, parent)
 
 
-def _stage(root, meta, name, parents, mode, resume, workers=1):
+def _plan(cfg, grid):
+    import json
+
+    print(json.dumps(cfg, indent=2))
+    for index, name in enumerate(grid):
+        print(index, name)
+
+
+def _stage(root, meta, name, parents, mode, resume, workers=1, source=None):
     from .gallery import write_gallery
     from .telemetry import session
 
@@ -296,6 +332,10 @@ def _stage(root, meta, name, parents, mode, resume, workers=1):
         return rec["checksum"]
     with transaction(out, ident, info, parents, resume):
         print(f"Starting {name}", flush=True)
+        if source is not None:
+            from .reuse import import_inputs
+
+            import_inputs(source, meta["reuse"], name, out)
         with session(mode, meta["experiment"], out, meta["group"], name, info) as logger:
             if name == "base":
                 base(meta, out, logger)
@@ -334,7 +374,18 @@ def base(meta, out, logger):
             "held-out-swing", dict(Expert=data["val_x"][0], BC=np.asarray(path)), dt=pendulum.DT
         )
     else:
-        from .students import pretrain
+        from .students import load, pretrain, preview
+
+        if "reuse" in meta:
+            import numpy as np
+
+            ck, net = load(cfg, out / "policy.pt", meta["device"])
+            if ck["step"] != cfg["base_steps"]:
+                raise ValueError("Incomplete frozen base checkpoint")
+            with np.load(out / "data.npz", allow_pickle=False) as data:
+                preview(cfg, dict(data), net, meta["seed"], logger)
+            logger.metrics("reuse", dict(base_step=ck["step"]))
+            return
 
         data = pushing.data(cfg, cfg["data_seed"])
         _save_data(out, data)
@@ -375,7 +426,15 @@ def work(meta, name, out, logger, workers):
             _save_data(out, train)
         else:
             train = data
-        wm = module.fit(cfg, train, cell["kind"], seed0, meta["device"], out, logger.callback("wm"))
+        if "reuse" in meta:
+            wm = module.load(cfg, cell["kind"], out)
+            logger.metrics(
+                "reuse", dict(wm_step=read_json(out / "validation.json")["best"]["step"])
+            )
+        else:
+            wm = module.fit(
+                cfg, train, cell["kind"], seed0, meta["device"], out, logger.callback("wm")
+            )
         model = dynamics(module, wm)
         horizons = (
             cfg["horizons"]
@@ -432,7 +491,15 @@ def collect(root, meta, base_hash):
                 if rec["parents"] != parents:
                     raise ValueError("Stale parent")
                 receipts[name] = rec
-        for table in ("summary", "matched", "coverage", "validation", "policy"):
+        for table in (
+            "summary",
+            "matched",
+            "coverage",
+            "validation",
+            "policy",
+            "teacher-comparison",
+            "policy-comparison",
+        ):
             rows = []
             for name in meta["cells"]:
                 parent = root / name

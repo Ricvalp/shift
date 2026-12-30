@@ -7,18 +7,22 @@ audit. Students only see a full physical state and H velocity commands.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from functools import partial
 
 import numpy as np
 import torch
 
 from ..artifacts import Journal
+from ..geometry.linear import inf
 from ..geometry.options import Options
 from ..io import atomic, read_json, seed, write_csv, write_json
 from ..study.models import Flow
 from ..study.training import save
 from . import pushing as p
 from .diagnostics import aggregated, compare, derivative_error, rejection_counts
+from .pushing_comparison import POLICY_PAIRS, policy_comparison, shared_ids, teacher_comparison
+from .shooting import shoot
 from .transport import correct, dynamics
 
 
@@ -150,13 +154,17 @@ def pretrain(cfg, data, key, device, out, logger):
     net = train(
         cfg, _windows(data, cfg["H"]), None, seed("base", key), device, out, logger.callback("base")
     )
+    preview(cfg, data, net, key, logger)
+    write_json(out / "proposals.json", proposals(cfg, data, net, key))
+    write_json(out / "handoffs.json", handoffs(cfg, data, net, key))
+
+
+def preview(cfg, data, net, key, logger):
     x = data["x"][0, 0]
     _, xs, _ = deploy(net, cfg, x[None], p.STEPS, seed("preview", key))
     logger.movie(
         "demonstration", {"Expert": data["x"][0], "Base": xs[0]}, goal=data["goal"], dt=p.DT
     )
-    write_json(out / "proposals.json", proposals(cfg, data, net, key))
-    write_json(out / "handoffs.json", handoffs(cfg, data, net, key))
 
 
 def proposals(cfg, data, base, key):
@@ -183,7 +191,22 @@ def proposals(cfg, data, base, key):
     return result
 
 
-def make_label(cfg, data, model, spec, method):
+def _counted(model, cost):
+    """Count solver work in one-step equivalents, including checks and failed restarts."""
+
+    def count(f, field):
+        def call(x, u):
+            cost[field] += u.size // 2
+            return f(x, u)
+
+        return call
+
+    return replace(
+        model, step=count(model.step, "model_calls"), jac=count(model.jac, "derivative_calls")
+    )
+
+
+def make_label(cfg, data, model, spec, method, *, key):
     t = spec["time"]
     q = t + cfg["K"]
     b = cfg["B"]
@@ -195,6 +218,7 @@ def make_label(cfg, data, model, spec, method):
     pred_ref = model.path(query, ctrl)
     target = nominal[-1]
     miss = model.distance(pred_ref[-1], target)
+    cost = dict(model_calls=0, derivative_calls=0, solver_seconds=0.0)
     meta = dict(
         id=spec["id"],
         time=t,
@@ -204,23 +228,51 @@ def make_label(cfg, data, model, spec, method):
         anchor=anchor,
         predicted_miss=miss,
         accepted=False,
+        cost=cost,
     )
-    if miss <= cfg["solver"]["endpoint_tol"]:
+    tol = cfg["solver"]["endpoint_tol"]
+    # A multi-coordinate error can exceed tol in L2 yet be feasible in
+    # L-infinity. Skip these for everyone before shooting tests its first start.
+    feasible = inf(pred_ref[-1] / model.scale - target / model.scale) <= tol
+    if miss <= tol or ("restarts" in cfg and feasible):
         return dict(meta, reason="no_drift")
-    res = correct(
-        model,
-        anchor,
-        query,
-        ctrl,
-        method,
-        options=Options(**cfg["solver"]),
-        source=(X[t], U[t:q], np.asarray(spec["prefix"])),
-    )
+    counted = _counted(model, cost)
+    if method == "shooting":
+        res = shoot(
+            counted,
+            query,
+            target,
+            ctrl,
+            key=seed("pushing-shooting", key, spec["id"]),
+            restarts=cfg["restarts"],
+            lm_steps=cfg["lm_steps"],
+            endpoint_tol=tol,
+        )
+    else:
+        res = correct(
+            counted,
+            anchor,
+            query,
+            ctrl,
+            method,
+            options=Options(**cfg["solver"]),
+            source=(X[t], U[t:q], np.asarray(spec["prefix"])),
+        )
+    cost["solver_seconds"] = res.diagnostics["seconds"]
     meta.update(diagnostics={k: v for k, v in res.diagnostics.items() if k != "trace"})
     if not res.ok:
         return dict(meta, reason=res.reason)
+    if res.u.shape != ctrl.shape or not np.isfinite(res.u).all():
+        return dict(meta, reason="invalid_commands")
+    if inf(res.u) > model.limit:
+        return dict(meta, reason="bounds")
     corrected = model.path(query, res.u)
     final = corrected[-1]
+    # Recheck the whole scaled state, including winding, after returning to
+    # physical units. The physical screen is deliberately outside this gate.
+    meta["endpoint_error"] = inf(final / model.scale - target / model.scale)
+    if meta["endpoint_error"] > tol:
+        return dict(meta, reason="endpoint")
     k = cfg["K"]
     meta["predicted_handoff_benefit"] = model.distance(pred_ref[k], nominal[k]) - model.distance(
         corrected[k], nominal[k]
@@ -265,6 +317,9 @@ def physical(cfg, data, model, spec, label):
     }
     row.update(
         summary,
+        **label.get("cost", {}),
+        restarts_attempted=label.get("diagnostics", {}).get("restarts_attempted"),
+        selected_restart=label.get("diagnostics", {}).get("selected_restart"),
         helped=bool(summary["end_benefit"] > 1e-10),
         improved_at_k=bool(summary["handoff_benefit"] > 1e-10),
         contact=bool(p.contact(ref).any()),
@@ -295,7 +350,7 @@ def physical(cfg, data, model, spec, label):
     return row
 
 
-def _show_correction(cfg, data, model, spec, label, logger):
+def _show_correction(cfg, data, model, spec, label, logger, *, shooting=None):
     """Include the entire learner prefix and unchanged suffix for context."""
     truth = dynamics(p)
     t = spec["time"]
@@ -305,13 +360,19 @@ def _show_correction(cfg, data, model, spec, label, logger):
     original = data["u"][0, q:end]
     commands = np.vstack((spec["prefix"], label.get("actions", original)))
     unchanged = np.vstack((spec["prefix"], original))
-    tracks = dict(
-        Expert=data["x"][0, t : end + 1],
-        Unchanged=truth.path(start, unchanged),
-        Predicted=model.path(start, commands),
-        Realized=truth.path(start, commands),
-    )
+    tracks = dict(Expert=data["x"][0, t : end + 1], Unchanged=truth.path(start, unchanged))
     status = "accepted" if label["accepted"] else "unchanged-fallback"
+    if shooting is None:
+        tracks.update(Predicted=model.path(start, commands), Realized=truth.path(start, commands))
+        name = f"{label['method']}-{status}-id{spec['id']}"
+        comparison = ("Predicted", "Realized")
+    else:
+        tracks.update(
+            PATCH=truth.path(start, commands),
+            Shooting=truth.path(start, np.vstack((spec["prefix"], shooting["actions"]))),
+        )
+        name = f"shooting-shared-correction-id{spec['id']}"
+        comparison = None
     k, b = cfg["K"], cfg["B"]
     block = "Correction" if label["accepted"] else "Unchanged"
     phases = (
@@ -320,25 +381,43 @@ def _show_correction(cfg, data, model, spec, label, logger):
     phases[2 * k] = f"{block} · replan point"
     phases[k + b] = f"{block} end" + (" · replan point" if k == b else "")
     logger.movie(
-        f"{label['method']}-{status}-id{spec['id']}",
+        name,
         tracks,
         goal=data["goal"],
         dt=p.DT,
-        comparison=("Predicted", "Realized"),
+        comparison=comparison,
         phases=phases,
     )
 
 
-def teachers(cfg, data, model, bank, out, logger):
+def teachers(cfg, data, model, bank, out, logger, *, key):
     journal = Journal(out / "candidates.jsonl")
     labels = {m: {} for m in ("lift", "fixed", "direct")}
+    if "restarts" in cfg:
+        labels["shooting"] = {}
     audits = []
+    restarts = []
     clips = {}
     for s in bank:
         for method, by_id in labels.items():
             label = journal.get(
-                f"{method}-{s['id']}", partial(make_label, cfg, data, model, s, method)
+                f"{method}-{s['id']}", partial(make_label, cfg, data, model, s, method, key=key)
             )
+            if label["id"] != s["id"] or label["method"] != method:
+                raise ValueError("Inconsistent candidate journal")
+            diag = label.get("diagnostics", {})
+            for attempt in diag.get("restart_log", []):
+                restarts.append(
+                    dict(
+                        id=s["id"],
+                        condition=s["condition"],
+                        time=s["time"],
+                        key=diag["key"],
+                        selected=attempt["restart"] == diag["selected_restart"],
+                        label_accepted=label["accepted"],
+                        **attempt,
+                    )
+                )
             if label["accepted"]:
                 by_id[s["id"]] = label
             row = physical(cfg, data, model, s, label)
@@ -391,6 +470,10 @@ def teachers(cfg, data, model, bank, out, logger):
         "angular_error_rad",
         "jac_error",
         "jac_relative",
+        "solver_seconds",
+        "model_calls",
+        "derivative_calls",
+        "restarts_attempted",
     ]
     rows = list(aggregated(audits, ["method", "condition"], columns))
     write_csv(out / "summary.csv", rows)
@@ -408,6 +491,31 @@ def teachers(cfg, data, model, bank, out, logger):
     )
     for row in rows:
         logger.metrics(f"correction/{row['method']}/{row['condition']}", row)
+    if "shooting" in labels:
+        common = set(shared_ids(labels, cfg["B"]))
+        if common:
+            contact = {r["id"]: r["contact"] for r in audits if r["method"] == "lift"}
+            spec = min(
+                (s for s in bank if s["id"] in common),
+                key=lambda s: (not contact[s["id"]], abs(s["time"] - 26), s["id"]),
+            )
+            i = spec["id"]
+            _show_correction(
+                cfg, data, model, spec, labels["lift"][i], logger, shooting=labels["shooting"][i]
+            )
+        write_csv(out / "restarts.csv", restarts)
+        write_csv(
+            out / "shooting-paired.csv",
+            aggregated(
+                [r for r in audits if r["id"] in common and r["method"] in ("shooting", "lift")],
+                ["method", "condition"],
+                columns,
+            ),
+        )
+        comparisons = list(teacher_comparison(audits))
+        write_csv(out / "teacher-comparison.csv", comparisons)
+        for r in comparisons:
+            logger.metrics(f"comparison/teacher/{r['pool']}/{r['condition']}", r)
     return labels
 
 
@@ -415,6 +523,7 @@ def cohorts(cfg, data, labels):
     """Give each added example exactly the source and frequency of its control."""
     x, u = _windows(data, cfg["H"])
     common = sorted(set(labels["direct"]) & set(labels["lift"]))
+    shared = shared_ids(labels, cfg["B"]) if "shooting" in labels else None
 
     def pairs(method, ids, control=None):
         if not ids:
@@ -435,6 +544,11 @@ def cohorts(cfg, data, labels):
         yield name, pairs(m, keys), keys
     yield "Paired direct", pairs("direct", common), common
     yield "Paired lift", pairs("lift", common), common
+    if shared is not None:
+        keys = sorted(labels["shooting"])
+        yield "Shooting", pairs("shooting", keys), keys
+        yield "Matched PATCH", pairs("lift", shared), shared
+        yield "Matched shooting", pairs("shooting", shared), shared
 
 
 def deploy(policy, cfg, initial, steps, key):
@@ -551,7 +665,7 @@ def run(cfg, data, model, key, device, out, logger):
     parent, base = load(cfg, out.parent / "base" / "policy.pt", device)
     bank = read_json(out.parent / "base" / "proposals.json")
     write_json(out / "proposals.json", bank)
-    labels = teachers(cfg, data, model, bank, out, logger)
+    labels = teachers(cfg, data, model, bank, out, logger, key=key)
     groups = read_json(out.parent / "base" / "handoffs.json")
     write_json(out / "handoffs.json", groups)
     results = []
@@ -598,6 +712,11 @@ def run(cfg, data, model, key, device, out, logger):
         )
     write_csv(out / "evaluation.csv", results)
     write_csv(out / "policy.csv", policies)
+    if "shooting" in labels:
+        comparisons = list(policy_comparison(results))
+        write_csv(out / "policy-comparison.csv", comparisons)
+        for r in comparisons:
+            logger.metrics(f"comparison/policy/{r['pool']}/{r['type']}", r)
     write_csv(
         out / "by-phase.csv",
         aggregated(
@@ -606,16 +725,18 @@ def run(cfg, data, model, key, device, out, logger):
             ["success", "final_success", "min_goal_error", "attained_error", "first_success"],
         ),
     )
+    fallback = {m["policy"] for m in policies if m["fallback"]}
+    panels = {"recovery": ("Base", "Direct", "ReCHUNK")}
+    if "shooting" in labels:
+        for pool, names in POLICY_PAIRS.items():
+            panels[f"shooting-{pool}"] = ("Continued BC", *names)
     for j, phase in enumerate(clips["Base"]):
         q = clips["Base"][phase][0]
-        tracks = dict(Expert=data["x"][0, q:])
-        fallback = {m["policy"] for m in policies if m["fallback"]}
-        tracks.update(
-            {
-                m + (" (BC)" if m in fallback else ""): clips[m][phase][1]
-                for m in ("Base", "Direct", "ReCHUNK")
-            }
-        )
-        logger.movie(f"recovery-{j}", tracks, goal=data["goal"], dt=p.DT)
+        for panel, names in panels.items():
+            tracks = dict(Expert=data["x"][0, q:])
+            for m in names:
+                label = "PATCH" if m == "ReCHUNK" and panel != "recovery" else m
+                tracks[label + (" (BC)" if m in fallback else "")] = clips[m][phase][1]
+            logger.movie(f"{panel}-{j}", tracks, goal=data["goal"], dt=p.DT)
     png, _ = recovery_map(out / "recovery", [r for r in results if r["type"] == "controlled"])
     logger.figure("recovery", png)

@@ -82,6 +82,9 @@ def session(mode, task, out, group, stage, config, *, replay=False):
             import wandb
 
             tag = config["cells"].get(stage, {"kind": "base"})
+            name = task
+            if task == "pushing" and "restarts" in config["cfg"]:
+                name = f"pushing-shooting-{config['profile']}"
             run = wandb.init(
                 project=os.environ.get("WANDB_PROJECT") or "shift",
                 entity=os.environ.get("WANDB_ENTITY") or None,
@@ -90,7 +93,7 @@ def session(mode, task, out, group, stage, config, *, replay=False):
                 mode=mode,
                 dir=str(directory),
                 job_type=task,
-                name=f"{task}-{stage}-s{config['seed']}",
+                name=f"{name}-{stage}-s{config['seed']}",
                 id=uuid.uuid4().hex,
                 reinit="create_new",
                 force=mode == "online",
@@ -167,6 +170,8 @@ def publish(source, mode):
     }
     if info["experiment"] not in ("pushing", "pendulum"):
         raise ValueError("Expected a recovery run")
+    if "reuse" in record:
+        info["reuse"] = record["reuse"]
     with session(
         mode, info["experiment"], source, info["group"], info["cell"], info, replay=True
     ) as logger:

@@ -12,6 +12,37 @@ from ..figure_style import DOUBLE, paper_style
 from ..io import atomic
 
 
+# Keep the two comparisons together on page one. The older "Paired lift"
+# policy shares proposals with direct optimization, not with shooting.
+_SHOOTING_COMPARISON = {
+    "ReCHUNK": "PATCH (all)",
+    "Shooting": "Shooting (all)",
+    "Matched PATCH": "Matched PATCH",
+    "Matched shooting": "Matched shooting",
+}
+
+
+def _ordered_labels(policies):
+    labels = {}
+    if "Shooting" in policies or "Matched shooting" in policies:
+        if {"Matched PATCH", "Matched shooting"} <= policies.keys():
+            if policies["Matched PATCH"] != policies["Matched shooting"]:
+                raise ValueError("Matched policies disagree on fallback or shared label count")
+        for policy, name in _SHOOTING_COMPARISON.items():
+            if policy not in policies:
+                continue
+            fallback, count = policies[policy]
+            if fallback:
+                name += "\nNo overlap" if policy.startswith("Matched ") else "\nNo labels"
+                name += "\n(BC only)"
+            elif count is not None:
+                name += f"\n{count} labels" if count != 1 else "\n1 label"
+            labels[policy] = name
+    for policy, (fallback, _) in policies.items():
+        labels.setdefault(policy, policy + (" (BC)" if fallback else ""))
+    return labels
+
+
 def _grid(rows):
     draws = defaultdict(list)
     policies = {}
@@ -21,9 +52,9 @@ def _grid(rows):
         x, y = float(row["dx"]), float(row["dy"])
         if not (np.isfinite(x) and np.isfinite(y) and row["success"] in (True, False)):
             raise ValueError("Recovery maps require finite offsets and binary success")
-        fallback = row.get("fallback", False)
-        if policies.setdefault(policy, fallback) != fallback:
-            raise ValueError(f"{policy} mixes fallback and trained trials")
+        cohort = (row.get("fallback", False), row.get("distinct_labels"))
+        if policies.setdefault(policy, cohort) != cohort:
+            raise ValueError(f"{policy} mixes fallback or label counts across trials")
         phases[phase] = None
         draws[phase, policy, x, y].append(int(row["success"]))
     if not draws:
@@ -32,7 +63,8 @@ def _grid(rows):
     ys = sorted({key[3] for key in draws})
     shape = (len(policies), len(phases), len(ys), len(xs))
     scores, counts = np.full(shape, np.nan), np.zeros(shape, dtype=int)
-    for i, method in enumerate(policies):
+    labels = _ordered_labels(policies)
+    for i, method in enumerate(labels):
         for j, phase in enumerate(phases):
             for iy, y in enumerate(ys):
                 for ix, x in enumerate(xs):
@@ -40,8 +72,7 @@ def _grid(rows):
                     if values:
                         scores[i, j, iy, ix] = np.mean(values)
                         counts[i, j, iy, ix] = len(values)
-    labels = [p + (" (BC)" if fallback else "") for p, fallback in policies.items()]
-    return labels, list(phases), np.array(xs), np.array(ys), scores, counts
+    return list(labels.values()), list(phases), np.array(xs), np.array(ys), scores, counts
 
 
 def _edges(values, spacing):
@@ -117,7 +148,7 @@ def _plot(policies, phases, xs, ys, scores, counts):
                 fig.text(
                     0.06 / width,
                     1 - (top + cell * (i + 0.5)) / height,
-                    fill(method, width=12),
+                    "\n".join(fill(line, width=12) for line in method.splitlines()),
                     ha="left",
                     va="center",
                     fontsize=9,

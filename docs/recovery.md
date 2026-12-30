@@ -127,6 +127,65 @@ Read `summary.csv` for paired gains and losses. The `any` row counts each start 
 - A reduction in full-state error can come entirely from pusher motion. Check `handoff_translation_benefit_m` and `handoff_rotation_benefit_rad` for the T alone after four correction steps. Positive values mean the realized T is closer to the expert than under the unchanged commands. The corresponding `end_` fields measure the eighth step. The `prediction_error` fields compare predicted and realized motion under the same commands.
 - The movies show the prefix, block and recorded suffix. The correction examples prefer model acceptance, a reference window with contact, then a prefix near step 26. The student examples show the first reset draw and the first draw with zero x offset and the largest positive y offset per phase. Recovery maps are available as `recovery.png` and `recovery.pdf`.
 
+### 1B shooting comparison
+
+Use the workstation, from the repository root. This is the compliant pushing study with a single policy demonstration. The original commands without `--shooting` retain the nine-policy design. The extension adds a fourth teacher and three student fits per dynamics condition.
+
+**First run the numerical checks and the pilot.** The checks include a small temporary fit, real contact derivatives, model and simulator rollouts, media generation and a resume test. They disable tracking. The pilot uses W&B.
+
+```bash
+source .venv/bin/activate
+export WANDB_PROJECT=shift
+
+python -m pytest -q scientific_checks/test_pushing_shooting.py
+
+python -m rechunk recovery pushing --shooting --profile pilot \
+  --reuse-from runs/pushing-pilot --out runs/pushing-shooting-pilot \
+  --wandb online --resume
+```
+
+Check `progress.json` for an empty pending list and inspect `teacher-comparison.csv`, `policy-comparison.csv` and `motion.html` in the new output. Each of the exact, standard and multistep directories should have 24 proposals × four teachers, 12 policies including the base, and the same two new comparison tables for just that condition. Inspect `available` and shared label counts before interpreting the matched results.
+
+**Then run the full comparison for the original seed.**
+
+```bash
+python -m rechunk recovery pushing --shooting --profile full --seed 3321 \
+  --reuse-from runs/pushing-full --out runs/pushing-shooting-3321 \
+  --wandb online --resume
+```
+
+`--reuse-from` verifies the original manifests, dependency versions, stage identities, parent links and file hashes. It copies the demonstration and dynamics datasets, frozen base and learned WM checkpoints, training records, proposals and test handoffs. The original run stays untouched. All teachers, physical audits, student fits and policy evaluations run again so timings and comparisons come from the same study. Each full condition has 192 proposals × four teachers and 1,176 controlled trials per policy. To preview either command and verify the source without creating files, add `--plan`. To resume, use the same command, source and code revision. On a new installation without a saved baseline, omit `--reuse-from` to fit the base and WMs from scratch in the new directory.
+
+**Replicate after reviewing seed 3321.** Keep the code, environment and data seed fixed. This Bash loop changes the fit seed, including proposal and deployment noise. Each seed has its own new base and learned WMs.
+
+```bash
+(
+  set -e
+  for seed in 3322 3323 3324 3325; do
+    python -m rechunk recovery pushing --shooting --profile full --seed "$seed" \
+      --out "runs/pushing-shooting-$seed" --wandb online --resume
+  done
+  python -m experiments.pushing_seeds runs/pushing-shooting-{3321..3325} \
+    --out results/pushing-shooting-five-seeds
+)
+```
+
+The summary command requires completed full runs and a fresh report directory. It verifies source receipts and writes `sources.json`, `seeds.csv` and `summary.csv`. Each fit receives equal weight. The reported difference is PATCH minus the comparator, as a fraction. The sample standard deviation across paired differences stays blank with fewer than two available fits. Missing comparisons retain their seed IDs. The five fits still share one reference and goal.
+
+#### What changes in 1B
+
+- **Solver.** [Bounded single shooting](../rechunk/recovery/shooting.py) is a CCIL-inspired adaptation. It optimizes the eight two-dimensional commands from the same model-predicted state as PATCH. It minimizes squared scaled terminal residual with a damped least-squares step, using the full discrete endpoint Jacobian. Bounds of ±0.25 m/s per component are enforced inside the subproblem. There is no penalty for deviating from the expert along the way. Direct projection still minimizes rollout displacement subject to terminal equality.
+- **Budget and selection.** Both profiles allow eight starts and 50 trial steps per start, configurable via `restarts` and `lm_steps` in JSON. Start with the demonstrated block, then zeros, then six independent uniform blocks. The random stream is keyed by fit seed and proposal ID across models. The first model-feasible endpoint wins. Subsequent rejection by the shared label checks ends that proposal. Neither the ground-truth audit nor the subsequent policy score selects a restart. In the learned conditions the target is the WM replay of the expert prefix and block.
+- **Common checks.** All teachers skip negligible drift and unchanged blocks already within the componentwise tolerance. A candidate must satisfy all eight scaled endpoint coordinates to 10⁻⁶ including the unwrapped angle, improve the wrapped full-state distance, respect the command bounds and pass the expert suffix check. The original skip rule used the wrapped Euclidean distance alone. The extra componentwise test avoids treating an already feasible expert block as a failed shooting correction.
+- **Post-training.** The `all` comparison uses `ReCHUNK` (PATCH) and `Shooting`, each with its own accepted labels. The `matched` comparison uses `Matched PATCH` and `Matched shooting` on identical sorted IDs, queries and suffixes. The original `Paired lift` and `Paired direct` retain their separate intersection. Within each fit the optimizer reset, base weights, sampling seeds, minibatch mix, update budget and evaluation noise are shared. If an arm has no labels, it uses continued BC and its comparison is marked unavailable.
+
+#### Reading the outputs
+
+- `teacher-comparison.csv` splits natural and assisted proposals and also reports their pooled results. The `all` rows measure acceptance and mean solver work over **every proposal**, including failures and zero work for skipped starts. The reported gains and fractions helped use only accepted labels in the indicated pool. The `matched` rows isolate label quality on the shared set. `handoff_benefit` is physical improvement at step four, `end_benefit` at step eight. Check the T-only translation and rotation fields alongside the full state. The original `summary.csv` also reports gains with unchanged fallback on rejected proposals.
+- `physical.csv` includes solver seconds and one-step equivalents for forward and Jacobian calls, counting internal checks and all attempted starts. Shared preprocessing, post-solver label checks and physical replay are excluded. Solver budgets differ, so use the cost measurements alongside yield. `restarts.csv` has the ordered attempts, their termination reasons and selection flags. `shooting-paired.csv` gives the detailed shared teacher metrics. These files live inside each dynamics directory.
+- `policy-comparison.csv` gives paired rates, differences, wins, losses and ties for both any-frame and final success. Start with `type=controlled` and inspect `natural` and `nominal` separately. Positive differences favor PATCH. `policy.csv` retains all 12 rows per condition.
+- W&B run names start with `pushing-shooting-<profile>`. Look under `comparison/teacher` and `comparison/policy`, plus `figures/recovery`. Watch `motion/shooting-shared-correction-*` for one common accepted example when available. `motion/shooting-all-*` and `motion/shooting-matched-*` compare the expert, continued BC, PATCH and shooting in task space. The same clips appear locally in `motion.html`.
+
 ## Logs and reproducibility
 
 Each root holds `manifest.json`, the shared `base/`, one directory per condition and combined CSVs. The frozen model checkpoints, optimizer state, histories and source fingerprints stay local. Keep the full directory, source revision including any uncommitted changes, and dependency versions together. Review before promoting to `results/final/`. No automatic selection of the best-performing runs occurs.
