@@ -2,7 +2,7 @@
 
 **Updated 31 December 2026** · [Original plan](prompt.md) · [Pendulum addendum](SHIFT-pendulum-addendum.md) · [Manuscript](paper/experiments.tex) · [Reviewed archive](results/final/README.md)
 
-**Next planned runs** — Replicate the [full PATCH and shooting comparison](docs/recovery.md#1b-shooting-comparison) in [1B, differentiable planar pushing](#1b-differentiable-planar-pushing), seeds 3322–3325. The [full run for seed 3321](results/PUSHING_SHOOTING_3321_REVIEW.md) is verified. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
+**Next planned runs** — Run the [pendulum model and solver diagnostics](docs/pendulum_ab.md) and review the [full PATCH and shooting comparison](docs/recovery.md#1b-shooting-comparison) in [1B, differentiable planar pushing](#1b-differentiable-planar-pushing), seeds 3322–3325. The [full run for seed 3321](results/PUSHING_SHOOTING_3321_REVIEW.md) is verified. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
 
 ## Progress at a glance
 
@@ -11,6 +11,7 @@
 | [0. Two-link arm](#0-two-link-arm) | **Complete, archived** | Optional waypoint and scalar sweeps |
 | [1. Planar reaching](#1-planar-reaching) | **Complete, archived** | Optional tighter numerical check |
 | [1A. Pendulum recovery](#1a-pendulum-recovery) | **Pilot complete, full 2/61** | 59 world-model conditions in the original sweep |
+| [1A. Learned-model diagnostics](#1a-learned-model-diagnostics) | **Three frozen models and A/B check complete** | Full A and B1–B3 across all 400 starts |
 | [1A addendum. Torque limits](#1a-addendum-torque-limits) | **Three primary settings complete** | Four control settings, solver checks, full scaling and model mismatch |
 | [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Pilot and full complete with shooting for seed 3321** | Four additional seeds and paired summary |
 | [1C.0. Pendulum BC diagnosis](#1c0-pendulum-bc-diagnosis) | **Complete** | Diagnostic reference for student training |
@@ -85,6 +86,17 @@ All three correction methods passed 56/56 trials. Unchanged commands passed the 
 - [ ] **Optional controls.** Historical reset values, epoch-matched versus update-matched WM fitting, independent fit seeds and separately varied data pools.
 
 [Study protocol](docs/recovery.md) · [Controller, split and models](docs/pendulum_model.md) · [Coverage](runs/pendulum-full/coverage.csv) · [Validation](runs/pendulum-full/validation.csv) · [Pendulum results](docs/pendulum-results.md)
+
+## 1A. Learned-model diagnostics
+
+The [learned-model extension](runs/pendulum-learned/report.md) uses the eight clean demonstrations and seed 3321. Its standard and multistep fits are separate from the original 61-condition sweep. The [A/B protocol and commands](docs/pendulum_ab.md) use the same 400 perturbations and the 279 physically verified constrained PATCH labels at B=64 from the torque study.
+
+- [x] **Frozen controls.** Verified receipts for CCIL-style, standard one-step and multistep ReLU models. Each tests unchanged commands, eight-restart shooting, direct projection, fixed metric, PATCH and torque-constrained PATCH.
+- [x] **[A/B end-to-end check](runs/pendulum-ab-check/report.md).** All 15 cells completed at seed 3321. The eight perturbations share one anchor (episode 82, step 35). All 1,008 recorded-target control decisions matched the archive and all 158 accepted decisions had physical audits. All seven verified recoveries came from the same perturbation. Use the full study for comparisons.
+- [ ] **A. Model error.** Apply all three models to fixed expert, perturbed and exact-corrected trajectories. Compare prediction and derivative errors and recognition of successful commands.
+- [ ] **B1. Target.** Run the same six methods under both the recorded target and the model replay target. Compare the recorded arm against the archived decisions.
+- [ ] **B2. Activations.** Compare standard ReLU against SiLU, Softplus and tanh using the same data, initialization seed and 800 updates. Repeat A and B1 on each fit.
+- [ ] **B3. Endpoint tolerance.** Compare equality-constrained PATCH with the endpoint-ball solver on all three original models and both targets. Keep the physical test fixed.
 
 ## 1A addendum. Torque limits
 
