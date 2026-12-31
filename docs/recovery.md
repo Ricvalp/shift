@@ -91,6 +91,29 @@ For Pendulum a learned model can miss the recorded endpoint even under expert ac
 - `summary.csv` and `matched.csv` give one observation per method, start and horizon. `model_valid` measures construction yield. `valid_given_model` is the conditional replay success rate. `helped` is the useful fraction over all attempts. `operational_gain` includes zero for rejection. `benefit_given_model` covers accepted candidates. Columns ending in `_n` count measured values. `by-radius.csv` stratifies the same comparison. `all-restarts.csv` includes every candidate.
 - `bank.json`, `attempts.csv` and `candidates.jsonl` preserve the start, ordering, controls, rejection details and replay results. `one-step-ccil.csv` records the synthetic predecessor diagnostic. `reasons.csv` separates numerical failures from missed tolerances. The per-method movies prioritize the longest model-accepted segment with ties broken by start and restart order. A rejected candidate shown for diagnostic purposes is labeled in the file name.
 
+### Constrained PATCH with learned pendulum dynamics
+
+This 1A comparison uses the completed `base`, `exact` and `ccil-n8-expert` directories from the full CPU run. The separate [runner](../experiments/pendulum_learned/) verifies the archived data, start bank, dependencies, code compatibility, parent receipts and file checksums. It leaves the original sweep and the active pushing runs unchanged.
+
+Run from the workstation repository root.
+
+```bash
+source .venv/bin/activate
+export WANDB_PROJECT=shift
+python -m experiments.pendulum_learned \
+  --source runs/pendulum-full --out runs/pendulum-learned \
+  --profile full --workers 4 --resume --wandb online
+cat runs/pendulum-learned/report.md
+```
+
+- Append `--plan` for read-only input verification and work estimates. For an optional integration check use `--profile check --only ccil --out runs/pendulum-learned-check` in place of the full profile and output arguments. That runs all seven horizons on the first archived anchor's eight starts. Keep this check separate from full results.
+- To stage the full run, append `--only ccil` and later repeat the original command. Resume verifies completed models, restores unfinished fits and skips journaled starts. The overview updates after each model. Tracking defaults to disabled. A resumed partial model gets a fresh tracking session.
+- The CCIL-style cell imports its frozen checkpoint and the archived 33,600 baseline attempts. Its new journal holds only the 2,800 constrained attempts. The other cells train standard and multistep WMs with seed 3321 and 800 updates each, then run all six methods. The common data consist of eight clean demonstrations and two held-out demonstrations. There is no student training, extra interaction for WM training or bootstrap voting in this comparison.
+- Each teacher gets the same 400 perturbations and recorded expert endpoint for every B in 1, 2, 4, 8, 16, 32, 64. D=C=S=3. Constrained PATCH follows the moving target described above and enforces the torque box during prediction and repair. Shooting retains the original eight ordered restarts with a maximum of 50 iterations each. The method budgets differ. The analytic gravity sweep and fixed model-replay target remain separate experiments.
+- In `coverage.csv`, `accepted` counts starts passing the WM gate. `recovered` requires the first accepted restart at a given horizon to pass both physical replays. `any` pools horizons retrospectively, `multi` excludes B=1, `first` commits to the shortest model-accepted horizon, and `h64` fixes the prior student-training horizon. `useful` further requires a positive upright-frame gain over the archived frozen BC control. The original batch-specific counts remain in the per-model attempt table. Missing audits are identified separately.
+- Read `paired.csv` for wins, losses and percentage-point gains against shooting and ordinary PATCH. `episodes.csv` shows sensitivity to leaving out a source demonstration. The 400 starts share 50 anchors from eight demonstrations. Treat the results as a comparison on this bank. Policy improvements would require a separate training experiment.
+- W&B logs `recovery/any/constrained/recovered`, `paired/any/vs_shooting/gain_pp`, their `h64` counterparts, validation errors and pendulum videos under `motion/`. Local `learned-*/motion.html` files show held-out predictions and the longest jointly accepted example for constrained PATCH and shooting, breaking ties by start ID. Where no common example exists, each available method shows its own longest accepted example. Selection ignores physical outcomes.
+
 ### Paired torque sensitivity test
 
 After completing the full Pendulum `exact` stage, run the [separate comparison](../experiments/pendulum_torque.py) from the repository root.

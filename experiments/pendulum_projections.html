@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pendulum swing-up · Constrained PATCH</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#233347;background:white;font:16px/1.5 system-ui,sans-serif}
+main{width:min(97%,1560px);margin:clamp(16px,5vh,60px) auto;padding:0 12px}
+header,.controls,footer{margin:0 1.1%;display:flex;align-items:center;gap:12px 23px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #dfe4ea;padding-bottom:19px}
+h1{font-size:clamp(23px,2.1vw,36px);line-height:1.2;letter-spacing:-.03em;margin:0 0 5px}
+p{margin:0;color:#44596c}
+.controls{margin-block:24px}
+select,button{padding:7px 12px;border:1px solid #aebac7;border-radius:6px;color:inherit;background:white;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#26755c;color:#26755c}
+select{max-width:100%}
+label{display:flex;align-items:center;gap:12px;flex:1;min-width:220px}
+input{width:100%;accent-color:#26755c;cursor:pointer}
+input[disabled]{cursor:default}
+strong{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;min-width:105px}
+#charts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:38px 0 26px}
+svg{width:100%;display:block}
+.hit{cursor:pointer;stroke:transparent;stroke-width:4;fill:none;pointer-events:stroke}
+.chosen{pointer-events:none;fill:none;stroke-linecap:round;stroke-linejoin:round}
+footer{border-top:1px solid #dfe4ea;padding-top:18px;align-items:baseline}
+output{color:#145944;font-variant-numeric:tabular-nums;font-weight:600}
+footer p{font-size:14px}
+@media(max-width:890px){#charts{grid-template-columns:minmax(0,560px);justify-content:center;gap:26px;margin-block:24px}main{width:100%}}
+</style>
+<main>
+<header>
+<div><h1>Pendulum swing-up</h1><p id="subtitle"></p></div>
+<p>Constrained PATCH &nbsp;·&nbsp; Exact dynamics &nbsp;·&nbsp; Torque limit ±3</p>
+</header>
+<div class="controls">
+<select id="pick" aria-label="Select a corrective trajectory"><option value="">All corrections</option></select>
+<label><strong id="step">Step</strong><input type="range" min="0" max="64" value="0" disabled aria-label="Correction step" id="scrub"></label>
+<button id="reset">Show all</button>
+</div>
+<div id="charts"></div>
+<footer><output id="readout"></output>
+<p>Each torque is paired with the state immediately before it is applied. Only the phase portrait shows the state after the final command.</p>
+</footer>
+</main>
+<script>
+const {info,panels,paths}=DATA_JSON;
+const $=id=>document.getElementById(id);
+$("subtitle").textContent=`Demo ${info.episode_id} · ${info.recovered} verified corrections from ${info.proposals} starts · ${info.horizon} steps each`;
+const pick=$("pick"),scrub=$("scrub");
+scrub.max=info.horizon;
+for(const p of paths)pick.add(new Option(`Start ${p.id} · frames ${p.t}–${p.t+info.horizon}`,p.id));
+function select(id){
+  pick.value=id;
+  scrub.value=0;
+  render();
+}
+for(const panel of panels){
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox",`0 0 ${panel.width} ${panel.height}`);
+  svg.setAttribute("aria-label",panel.view.split("-").join(" "));
+  svg.innerHTML=`<image width="${panel.width}" height="${panel.height}" href="data:image/png;base64,${panel.image}"/>
+  ${paths.map(p=>`<polyline class="hit" data-id="${p.id}" points="${panel.positions[p.id].join(" ")}"/>`).join("")}
+  ${paths.map(p=>`<circle data-id="${p.id}" cx="${panel.positions[p.id][0][0]}" cy="${panel.positions[p.id][0][1]}" r="2" fill="transparent" cursor="pointer"/>`).join("")}
+  <g class="chosen"></g>`;
+  svg.onclick=e=>{if(e.target.dataset.id!==undefined)select(e.target.dataset.id)};
+  panel.layer=svg.querySelector(".chosen");
+  $("charts").append(svg);
+}
+function render(){
+  const p=paths.find(s=>String(s.id)===pick.value);
+  const k=+scrub.value;
+  scrub.disabled=!p;
+  $("step").textContent=p?`Step ${k} / ${info.horizon}`:"Step";
+  $("readout").textContent=p?
+    `Frame ${p.t+k}  ·  θ = ${p.x[k][0].toFixed(3)} rad  ·  ω = ${p.x[k][1].toFixed(3)} rad/s  ·  `+
+      (k<p.u.length?`u = ${p.u[k].toFixed(3)}`:"Rejoined expert"):
+    "Select a green path or a start from the menu to inspect it in all three views.";
+  for(const panel of panels){
+    panel.layer.replaceChildren();
+    if(!p)continue;
+    const xy=panel.positions[p.id],s=xy[0],a=xy[k];
+    const path=xy.join(" ");
+    panel.layer.innerHTML=`<polyline points="${path}" stroke="white" stroke-width="2.7"/>
+      <polyline points="${path}" stroke="#145944" stroke-width="1.45"/>
+      <circle cx="${s[0]}" cy="${s[1]}" r="2" stroke="white" stroke-width=".6" fill="#af591b"/>
+      ${a?`<circle cx="${a[0]}" cy="${a[1]}" r="2.3" stroke="white" stroke-width=".75" fill="${k===0?"#af591b":"#233347"}"/>`:""}`;
+  }
+}
+pick.onchange=()=>select(pick.value);
+$("reset").onclick=()=>select("");
+scrub.oninput=render;
+render();
+</script>
+</html>

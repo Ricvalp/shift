@@ -2,7 +2,7 @@
 
 **Updated 31 December 2026** · [Original plan](prompt.md) · [Pendulum addendum](SHIFT-pendulum-addendum.md) · [Manuscript](paper/experiments.tex) · [Reviewed archive](results/final/README.md)
 
-**Next run** — [Full PATCH and shooting comparison](docs/recovery.md#1b-shooting-comparison) in [1B, differentiable planar pushing](#1b-differentiable-planar-pushing), seed 3321. The [shooting pilot](results/PUSHING_SHOOTING_PILOT_REVIEW.md) is verified. Review the full run before the four additional fits. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
+**Next planned runs** — Replicate the [full PATCH and shooting comparison](docs/recovery.md#1b-shooting-comparison) in [1B, differentiable planar pushing](#1b-differentiable-planar-pushing), seeds 3322–3325. The [full run for seed 3321](results/PUSHING_SHOOTING_3321_REVIEW.md) is verified. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
 
 ## Progress at a glance
 
@@ -12,7 +12,7 @@
 | [1. Planar reaching](#1-planar-reaching) | **Complete, archived** | Optional tighter numerical check |
 | [1A. Pendulum recovery](#1a-pendulum-recovery) | **Pilot complete, full 2/61** | 59 world-model conditions in the original sweep |
 | [1A addendum. Torque limits](#1a-addendum-torque-limits) | **Three primary settings complete** | Four control settings, solver checks, full scaling and model mismatch |
-| [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Original pilot and full plus shooting pilot complete for one seed** | Full shooting comparison, then four additional seeds |
+| [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Pilot and full complete with shooting for seed 3321** | Four additional seeds and paired summary |
 | [1C.0. Pendulum BC diagnosis](#1c0-pendulum-bc-diagnosis) | **Complete** | Diagnostic reference for student training |
 | [1C and 1D. Pendulum policies](#1c-and-1d-pendulum-policies) | **Pilot and full complete** | Optional shorter correction, faster replanning and coverage controls |
 | [2. Public Push-T](#2-public-push-t) | **Pilot A and longer-model repeat complete** | Pilot B and full student study on hold |
@@ -133,7 +133,7 @@ Constrained PATCH recovered **279, 357 and 312** of 400 starts in the first thre
 ### F. Model mismatch
 
 - [ ] **Analytic mismatch.** Keep true gravity fixed. Vary teacher gravity by 0, ±2% and ±5% for D=3 and 2.5 at C=S=3. Compare ordinary, shared and constrained PATCH with direct on 32 starts at B=8, 32, 64. Use both the recorded target and the model's expert replay target. Check residual decomposition, physical recovery and frozen-BC utility.
-- [ ] **Optional learned confirmation.** Repeat with a compatible frozen CCIL-style eight-demo WM. Constrained PATCH under learned dynamics remains untested.
+- [ ] **[Learned dynamics comparison](docs/recovery.md#constrained-patch-with-learned-pendulum-dynamics), implemented and awaiting execution.** Test constrained PATCH against shooting, ordinary PATCH, direct, fixed metric and unchanged commands on the original 400 starts. Use the frozen CCIL-style WM and fit the standard and multistep WMs on the same eight demonstrations. Report verified recovery with the recorded target at each horizon, across horizons and at the first model-accepted horizon. Keep this separate from the analytic mismatch study.
 
 ## 1B. Differentiable planar pushing
 
@@ -165,7 +165,7 @@ The shared training sets contain 168, 161 and 159 proposals, respectively. PATCH
 ### Shooting comparison and replication
 
 - [x] **Shooting pilot, seed 3321.** Verified all three conditions and all 12 policies. Shared counts were 23 exact, six one-step and 24 multistep. With exact dynamics, PATCH had smaller step-4 full-state error on 19/23 shared proposals. Both matched policies finished successfully on the same 43/81 controlled trials. [Pilot review](results/PUSHING_SHOOTING_PILOT_REVIEW.md) · [Commands and protocol](docs/recovery.md#1b-shooting-comparison)
-- [ ] **Full comparison, seed 3321.** Reuse the frozen base, WMs, proposals and handoffs. Regenerate all four teachers and refit the students. Compare PATCH with bounded multistart shooting using each method's own accepted labels and separately using only IDs accepted by both. Keep the original direct/PATCH intersection separate. Report yield, work per proposal, physical improvement at K and B, and closed-loop success at any frame and the last frame.
+- [x] **Full comparison, seed 3321.** Verified all three conditions and all 12 policies. Shared counts were 181 exact, 173 one-step and 175 multistep. With exact dynamics, PATCH had smaller step-4 full-state error on 151/181 shared starts. Matched PATCH and shooting achieved 709 and 708 final successes out of 1,176 controlled trials. [Full review](results/PUSHING_SHOOTING_3321_REVIEW.md) · [Paired results](runs/pushing-shooting-3321/policy-comparison.csv)
 
 The expanded study keeps all nine rows above and adds **Shooting**, **Matched PATCH** and **Matched shooting**. The solver is a CCIL-inspired adaptation. It uses up to eight initializations with at most 50 bounded Levenberg–Marquardt steps each. The figures in the table above predate this comparison.
 
