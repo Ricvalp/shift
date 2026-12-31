@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Figure 2 · Transport through a single correction</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#233347;background:white;font:16px/1.5 system-ui,sans-serif}
+main{width:min(96%,1220px);margin:clamp(12px,4vh,42px) auto;padding:0 12px}
+h1{font-size:clamp(22px,2.1vw,30px);font-weight:620;letter-spacing:-.03em;line-height:1.2;margin:0 0 6px}
+p{margin:0;color:#4e6278}
+button,a{font:inherit;color:#23436d;cursor:pointer;background:white}
+button{border:1px solid #bac7d6;border-radius:6px;padding:7px 14px}
+button:hover,a:hover{color:#154da2;background:#f4f8fc}
+button[aria-pressed=true]{color:white;background:#233f68;border-color:#233f68}
+header,nav,.controls,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{margin-bottom:26px}
+nav{gap:6px}
+#pair,#choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3.7%;align-items:center}
+#pair{margin:24px 0}
+#pair img,#pair svg,#choices img{display:block;width:100%}
+#choices{grid-template-columns:repeat(4,minmax(0,1fr));gap:1.3%;margin:16px 0}
+#choices button{padding:10px 6px;font-size:14px;line-height:1.3}
+#choices img{margin:0 auto 10px}
+#choices .selected{background:#eff5fc;color:#163e73;border:1px solid #2b60a9;box-shadow:0 0 0 1px #2b60a9}
+.controls{border-top:1px solid #d6dfe8;border-bottom:1px solid #d6dfe8;padding:14px 0}
+#step{min-width:76px;color:#0c7467;font-weight:650;font-variant-numeric:tabular-nums}
+input{flex:1;accent-color:#147568;min-width:140px;cursor:pointer}
+#play{min-width:83px}
+footer p{font-size:15px;max-width:80ch}
+footer a{text-decoration:underline;text-underline-offset:3px;margin-left:10px;white-space:nowrap}
+@media(max-width:730px){main{width:100%}#pair{grid-template-columns:1fr;gap:22px;max-width:480px;margin:auto}#pair img{width:85%;margin:auto}#choices{grid-template-columns:1fr 1fr;gap:10px}.controls{gap:8px}#choices button{font-size:13px}#clear{font-size:14px}footer{margin-bottom:26px}}
+</style>
+<main>
+<header>
+<div><h1>Transport from expert to correction</h1>
+<p id="source"></p></div>
+<nav id="tasks" aria-label="Example"></nav>
+</header>
+<section id="pair">
+<img id="figure" alt="Figure 2. A path through history space lifts to a path of action chunks.">
+<svg id="chart" role="img"></svg>
+</section>
+<div class="controls">
+<button id="play">Play</button>
+<output for="scrub" id="step">All s</output>
+<input id="scrub" type="range" min="0" max="100" step="1" value="0" aria-label="Highlight one value of s">
+<button id="clear">Show all</button>
+</div>
+<section id="choices" aria-label="Choose a projection"></section>
+<footer><p id="note"></p>
+<div><a id="pdf">Vector PDF</a> <a id="png">PNG</a></div>
+</footer>
+</main>
+<script>
+const {geometry,groups}=GALLERY_DATA;
+const $=id=>document.getElementById(id);
+$("figure").src=geometry;
+const notes={
+  states:"Each curve follows a full motion at one s. Circles mark starts and the diamond marks the shared endpoint. Dotted lines join equal physical steps.",
+  commands:"Each curve pairs commands with their pre-action states. Circles mark starts. The terminal state has no corresponding command.",
+  lift:"Each point projects one entire action chunk onto two command coordinates. The arrow follows increasing s. The five dots mark quarter steps in s."
+};
+const names=Object.keys(groups);
+let task,view=0,highlight=false,clock;
+function stop(){clearInterval(clock);clock=null;$("play").textContent="Play"}
+function point(){
+  const k=+$("scrub").value, card=groups[task][view];
+  $("step").textContent=highlight?"s = "+(k/100).toFixed(2):"All s";
+  const layer=$("highlight");
+  layer.replaceChildren();
+  if(!highlight)return;
+  const xy=card.xy[k],dot=card.kind==="lift"?xy:xy[0];
+  const shape=card.kind==="lift"?"":'<polyline points="'+xy.join(" ")+'" fill="none" stroke="white" stroke-width="3.1"/><polyline points="'+xy.join(" ")+'" fill="none" stroke="#027568" stroke-width="1.85"/>';
+  layer.innerHTML=shape+'<circle cx="'+dot[0]+'" cy="'+dot[1]+'" r="3.3" fill="#027568" stroke="white" stroke-width=".8"/>';
+}
+function choose(index){
+  view=index;
+  const card=groups[task][index],chart=$("chart");
+  chart.setAttribute("viewBox","0 0 "+card.box.join(" "));
+  chart.setAttribute("aria-label",task+" · "+card.title);
+  chart.innerHTML='<image href="'+card.image+'" width="'+card.box[0]+'" height="'+card.box[1]+'" preserveAspectRatio="none"/><g stroke-linejoin="round" stroke-linecap="round" id="highlight"></g>';
+  [...$("choices").children].forEach((el,i)=>{
+    el.classList.toggle("selected",i===index);el.setAttribute("aria-pressed",i===index)
+  });
+  const approach=task==="Push 8"?" The lift is linear here because the T moves only in the common final step.":"";
+  const scales=card.kind==="states" && task.startsWith("Push") && !card.name.endsWith("rotation")?" The axes use different scales.":"";
+  $("note").textContent=notes[card.kind]+approach+scales;
+  for(const ext of ["pdf","png"])$(ext).href=card.name+"."+ext;
+  point();
+}
+function select(name){
+  task=name;
+  $("source").textContent=task==="Pendulum"?"Pendulum · Demonstration 82 · Step 35 · 64 torques":
+    task==="Push 8"?"Planar pushing · Approach to contact · Analytic lift · 8 commands":
+    "Planar pushing · "+task+" · IVP replay · 8 commands";
+  [...$("tasks").children].forEach(el=>el.setAttribute("aria-pressed",el.textContent===name));
+  $("choices").replaceChildren();
+  groups[name].forEach((card,i)=>{
+    const b=document.createElement("button"),img=document.createElement("img");
+    img.src=card.image;img.alt="";b.append(img,card.title);
+    b.onclick=()=>choose(i);$("choices").append(b);
+  });
+  choose(view);
+}
+for(const name of names){
+  const b=document.createElement("button");b.textContent=name;b.onclick=()=>select(name);$("tasks").append(b)
+}
+$("scrub").oninput=()=>{stop();highlight=true;point()};
+$("clear").onclick=()=>{stop();highlight=false;$("scrub").value=0;point()};
+$("play").onclick=()=>{
+  if(clock){stop();return}
+  if(!highlight || +$("scrub").value===100)$("scrub").value=0;
+  highlight=true;point();$("play").textContent="Pause";
+  clock=setInterval(()=>{
+    $("scrub").value=+$("scrub").value+1;point();
+    if(+$("scrub").value>=100)stop()
+  },65);
+};
+select(names[0]);
+</script>
+</html>
