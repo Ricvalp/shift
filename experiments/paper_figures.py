@@ -1,14 +1,15 @@
-"""One-column PATCH figures from the reviewed arm and pushing records.
+"""One-column PATCH figures from the reviewed arm, pendulum and pushing records.
 
 Run 'python -m experiments.paper_figures' with TeX, Pycairo, NumPy and
 Matplotlib. The outputs in results/paper are ready for inspection before
-copying the two PDFs into paper/figures. This never updates the submodule.
+copying the selected PDFs into paper/figures. This never updates the submodule.
 """
 
 from pathlib import Path
 
 import numpy as np
 
+from experiments import pendulum_projections as pendulum
 from experiments.pushing_visuals import ROOT, load
 from rechunk.figure_style import SINGLE, export_mode, paper_style, save_figure
 from rechunk.io import read_json, sha256
@@ -163,14 +164,12 @@ def arm(plt, Line2D):
     plt.close(fig)
 
 
-def pushing(plt, Line2D):
+def draw_pushing(ax):
     *_, xy, labels, info = load(ROOT)
     if info["accepted"] != 184 or info["seed"] != 3321:
         raise ValueError("Unexpected pushing run")
     # Keep all positions in mm. A labelled 3:1 ratio between axis scales
     # resolves millimetre deviations at the manuscript's single-column size.
-    fig, ax = plt.subplots(figsize=(SINGLE, 1.64))
-    fig.subplots_adjust(left=0.166, right=0.99, top=0.867, bottom=0.238)
     for s in labels:
         ax.plot(*s.xy.T, color=CORRECTION, lw=0.55, alpha=0.72, solid_capstyle="round")
     ax.plot(*xy.T, color=EXPERT, lw=2.0, solid_capstyle="round", zorder=3)
@@ -195,24 +194,36 @@ def pushing(plt, Line2D):
     axes_style(ax)
     ax.set_ylabel("Pusher $y$ (mm)", labelpad=2)
     ax.set_xlabel("Pusher $x$ (mm)", labelpad=1)
-    keys = [
-        Line2D([], [], lw=2, c=EXPERT, label="Expert"),
-        Line2D([], [], lw=0.85, c=CORRECTION, label="Correction"),
-        Line2D([], [], lw=0, c=QUERY, label="Start", marker="o", ms=3.2),
-        Line2D([], [], lw=0, c=INK, label="Rejoin", marker="D", ms=3.4),
-    ]
-    fig.legend(
-        handles=keys,
-        loc="upper center",
-        ncol=4,
-        fontsize=9,
-        handlelength=1.2,
-        columnspacing=0.92,
-        handletextpad=0.4,
-        borderaxespad=0,
-        borderpad=0.2,
-    )
+
+
+def pushing(plt):
+    fig, ax = plt.subplots(figsize=(SINGLE, 1.64))
+    fig.subplots_adjust(left=0.166, right=0.99, top=0.867, bottom=0.238)
+    draw_pushing(ax)
+    pendulum.legend(fig, phase=True, shared=False)
     save_figure(fig, OUT, "pushing-corrections")
+    plt.close(fig)
+
+
+def corrections(plt):
+    """Keep both panels at their original print scale with a single legend."""
+    expert, labels, _, info = pendulum.read_episode(pendulum.ROOT, 82)
+    if (info["horizon"], info["recovered"], info["proposals"]) != (64, 32, 48):
+        raise ValueError("Unexpected pendulum demonstration")
+    labels.sort(key=lambda s: (s.time, s.start))
+    # Specify the heights in inches to preserve the original pusher aspect.
+    left, width = 0.166, 0.82
+    swing_h, push_h = 2.26 * 0.722, SINGLE * width * 3 * 68 / 468
+    bottom, gap, top = 0.39, 0.53, 0.23
+    height = bottom + push_h + gap + swing_h + top
+    fig = plt.figure(figsize=(SINGLE, height))
+    swing = fig.add_axes((left, (bottom + push_h + gap) / height, width, swing_h / height))
+    push = fig.add_axes((left, bottom / height, width, push_h / height))
+    with plt.rc_context({"path.simplify": False}):
+        pendulum.draw(swing, expert, labels, "angle-angular-velocity")
+    draw_pushing(push)
+    pendulum.legend(fig, phase=True, shared=False)
+    save_figure(fig, OUT, "pendulum-pushing-corrections")
     plt.close(fig)
 
 
@@ -224,4 +235,5 @@ if __name__ == "__main__":
 
         with plt.rc_context({"text.color": INK, "axes.labelcolor": INK}):
             arm(plt, Line2D)
-            pushing(plt, Line2D)
+            pushing(plt)
+            corrections(plt)
