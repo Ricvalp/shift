@@ -296,6 +296,22 @@ def _visuals(root, bank, tasks, maps, flags, dest, log):
             log.figure(stem, dest / f"{stem}.png")
 
 
+def _late_patch_vs_shooting(paired):
+    """Keep the same training pool on both sides of each policy comparison."""
+    rows = [
+        r
+        for r in paired
+        if r["scope"] == "late"
+        and r["arm"] == "constrained"
+        and r["ref_arm"] == "shooting"
+        and r["pool"] == r["ref_pool"]
+    ]
+    expected = {(h, p) for h in (1, B) for p in ("natural", "matched", "pairwise", "equal")}
+    if len(rows) != len(expected) or {(r["H"], r["pool"]) for r in rows} != expected:
+        raise ValueError("Missing or repeated late comparison for constrained PATCH vs CCIL-MS")
+    return rows
+
+
 def _markdown(cfg, summary, comparisons):
     data = cfg["data_seed"]
     rows = {(r["H"], r["pool"], r["arm"], r["scope"]): r for r in summary}
@@ -338,13 +354,12 @@ def _markdown(cfg, summary, comparisons):
         "|---:|---|---:|---|---:|",
     ]
     for r in comparisons:
-        if r["scope"] == "late" and r["ref_arm"] == "shooting":
-            interval = "—" if r["lo_pp"] is None else f"[{r['lo_pp']:+.2f}, {r['hi_pp']:+.2f}]"
-            note = " (BC fallback)" if r["fallback"] else ""
-            lines.append(
-                f"| {r['H']} | {r['pool']}{note} | {r['delta_pp']:+.2f} | "
-                f"{interval} | {r['positive_fits']} |"
-            )
+        interval = "—" if r["lo_pp"] is None else f"[{r['lo_pp']:+.2f}, {r['hi_pp']:+.2f}]"
+        note = " (BC fallback)" if r["fallback"] else ""
+        lines.append(
+            f"| {r['H']} | {r['pool']}{note} | {r['delta_pp']:+.2f} | "
+            f"{interval} | {r['positive_fits']} |"
+        )
     lines += [
         "",
         "[Playback](motion.html) · [Paired contrasts](paired.csv) · [Training pools](pools.csv)",
@@ -366,17 +381,17 @@ def report(root, cfg, seeds, dest, log):
     fallback = _fit_records(root, tasks, cfg, dest)
     series, flags, maps = _metrics(root, cfg, tasks, bank, fallback, dest)
     summary, paired = _compare(series, flags, cfg, seeds)
+    comparisons = _late_patch_vs_shooting(paired)
     write_csv(dest / "summary.csv", summary)
     write_json(dest / "summary.json", summary)
     write_csv(dest / "paired.csv", paired)
     for r in summary:
         if r["scope"] in ("clean", "perturbed", "late"):
             log.metrics(f"h{r['H']}/{r['pool']}/{r['arm']}/{r['scope']}", r)
-    for r in paired:
-        if r["ref_arm"] == "shooting" and r["scope"] == "late":
-            log.metrics(f"late/h{r['H']}/{r['pool']}/paired", r)
+    for r in comparisons:
+        log.metrics(f"late/h{r['H']}/{r['pool']}/paired", r)
     for p in read_json(root / "labels/pools.json"):
         if p["pool"] in ("natural", "pairwise", "matched"):
             log.metrics(f"coverage/{p['pool']}/{p['arm']}", p)
     _visuals(root, bank, tasks, maps, flags, dest, log)
-    write_text(dest / "report.md", _markdown(cfg, summary, paired))
+    write_text(dest / "report.md", _markdown(cfg, summary, comparisons))

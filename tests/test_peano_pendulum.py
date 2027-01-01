@@ -3,7 +3,9 @@
 No expert, solver, simulator, fit, rendering or network call is executed.
 """
 
-from collections import defaultdict
+import csv
+import json
+from collections import Counter, defaultdict
 
 import numpy as np
 import pytest
@@ -223,6 +225,34 @@ def test_equal_repeats_are_not_extra_fits():
         report._compare(vectors, defaultdict(bool), {"equal_repeats": 2}, [11, 12])
 
 
+def test_late_comparisons_select_same_pool_and_detect_missing_or_duplicate_pairs():
+    rows = [
+        {
+            "H": h,
+            "arm": "constrained",
+            "ref_arm": "shooting",
+            "scope": "late",
+            "pool": pool,
+            "ref_pool": pool,
+            "delta_pp": i + 1,
+        }
+        for h in (1, 64)
+        for i, pool in enumerate(("natural", "matched", "pairwise", "equal"))
+    ]
+    other = [
+        dict(rows[0], arm="shooting", ref_pool="pairwise", delta_pp=-1),
+        dict(rows[0], arm="shooting", ref_pool="equal", delta_pp=-2),
+        dict(rows[0], ref_pool="equal"),
+        dict(rows[0], arm="lift"),
+        dict(rows[0], ref_arm="direct"),
+        dict(rows[0], scope="late-r2"),
+    ]
+    assert report._late_patch_vs_shooting([*other, *rows]) == rows
+    for bad in (rows[1:], rows + rows[:1], rows[:-1] + rows[:1]):
+        with pytest.raises(ValueError, match="late comparison"):
+            report._late_patch_vs_shooting(bad)
+
+
 def _fake_fit(data_path, out, *, parent, added, log, replay_log, **schedule):
     n = len(added[0]) if added else 0
     draws = schedule["updates"] * schedule["batch"]
@@ -301,4 +331,26 @@ def test_report_with_stubbed_training_and_no_plant(monkeypatch, tmp_path):
     assert all(r["hold"] == 0 for r in summary)
     assert all(r["fallback"] for r in summary if r["pool"] == "matched")
     assert len([r for r in summary if r["scope"] == "late"]) == 28
-    assert "BC fallback" in (tmp_path / "report/report.md").read_text()
+    dest = tmp_path / "report"
+    markdown = (dest / "report.md").read_text()
+    assert "BC fallback" in markdown
+    expected = [(h, p) for h in (1, 64) for p in ("natural", "matched", "pairwise", "equal")]
+    table = markdown.split("## Paired late hold differences")[1]
+    cells = [line.split("|") for line in table.splitlines() if line.startswith(("| 1 |", "| 64 |"))]
+    assert Counter((int(c[1]), c[2].split()[0]) for c in cells) == Counter(expected)
+    # This file receives the same scalar keys that the SDK would receive.
+    keys = [
+        key
+        for line in (dest / "metrics.jsonl").read_text().splitlines()
+        for key in json.loads(line)
+        if key.endswith("/paired/delta_pp")
+    ]
+    assert Counter(keys) == Counter(f"late/h{h}/{p}/paired/delta_pp" for h, p in expected)
+    # Within-method coverage comparisons stay in the detailed CSV.
+    with (dest / "paired.csv").open() as f:
+        controls = [
+            (int(r["H"]), r["ref_pool"])
+            for r in csv.DictReader(f)
+            if r["scope"] == "late" and r["arm"] == r["ref_arm"] == "shooting"
+        ]
+    assert sorted(controls) == [(h, p) for h in (1, 64) for p in ("equal", "pairwise")]

@@ -374,4 +374,6 @@ def run(root, config, task):
                     logger.metrics(code, r)
         for r in tables["teachers"]:
             if r["condition"] == "pooled":
-                logger.metrics(f"teacher/{r['kind']}/b{r['B']}/{r['geometry']}/{r['pool']}", r)
+                # Pooled across proposal types within a fit, still one record per seed.
+                code = f"teacher/{r['kind']}/b{r['B']}/{r['geometry']}/{r['pool']}/s{r['seed']}"
+                logger.metrics(code, r)

@@ -1,6 +1,7 @@
 """Artificial tables and arrays only. No inference, physics, or connections."""
 
 import csv
+import json
 from itertools import product
 
 import numpy as np
@@ -66,12 +67,13 @@ def _fake_result(tmp_path, **options):
         **options,
     }
     groups = _groups(pushing.settings(config))
-    base = tmp_path / pushing.base_id(1)
-    base.mkdir(parents=True)
-    np.savez(base / "data.npz", x=np.zeros((1, 97, 8)), goal=np.zeros(3))
-    write_json(base / "handoffs.json", groups)
     spec = {"id": 0, "time": 4, "condition": "natural"}
-    write_json(base / "proposals.json", [spec])
+    for seed in config["seeds"]:
+        base = tmp_path / pushing.base_id(seed)
+        base.mkdir(parents=True)
+        np.savez(base / "data.npz", x=np.zeros((1, 97, 8)), goal=np.zeros(3))
+        write_json(base / "handoffs.json", groups)
+        write_json(base / "proposals.json", [spec])
     stages = {s["name"]: s["tasks"] for s in pushing.graph(config)}
     audit = dict(
         **spec,
@@ -142,6 +144,19 @@ def test_scores_paired_by_trial_and_seed(tmp_path):
     assert float(primary["delta_success_pp"]) == 0
     assert "delta_final_success_lo" not in primary
     assert "CCIL-MS" in (tables / "report.md").read_text()
+
+
+def test_teacher_tracking_preserves_seeds_and_policy_summary_averages_them(tmp_path):
+    cfg, task, _ = _fake_result(tmp_path, seeds=[1, 2])
+    pushing_report.run(tmp_path, cfg, task)
+    log = tmp_path / "report/metrics.jsonl"
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    keys = [k for record in records for k in record]
+    assert len(keys) == len(set(keys))
+    values = {k: v for record in records for k, v in record.items()}
+    for seed, pool in product((1, 2), ("all", "matched")):
+        assert values[f"teacher/exact/b8/rotation/{pool}/s{seed}/seed"] == seed
+    assert values["summary/exact/b8/rotation/ReCHUNK/fits"] == 2
 
 
 def test_confirmation_compares_both_shooting_lengths_on_the_same_trials(tmp_path):
