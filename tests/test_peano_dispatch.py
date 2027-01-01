@@ -49,8 +49,13 @@ def test_confirm_grid_and_cli_guardrails():
     p = _plan(*flags)
     assert p["config"]["seeds"] == list(range(4321, 4326))
     assert len(p["stages"][2]["tasks"]) == 190
+    own = _plan(*flags, "--shooting-horizon", "8")
+    assert [len(s["tasks"]) for s in own["stages"]] == [15, 420, 205, 1]
+    assert all(t["method"] == "shooting" for t in own["stages"][2]["tasks"] if t["B"] == 8)
+    assert _plan(*flags, "--shooting-horizon", "16") == p
     for bad in [
         flags + ["--seeds", "3322"],
+        ["pushing", "--shooting-horizon", "16"],
         ["pushing", "--confirm"],
         ["k8", "--shards", "13"],
         ["pendulum", "--horizons", "8"],

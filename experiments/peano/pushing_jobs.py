@@ -55,8 +55,11 @@ def inputs(root, config, task, cfg, out, logger):
         write_json(out / "handoffs.json", groups)
         return
     wm = pushing.fit(cfg, data, kind, key, device, out, _curve(out, logger, "wm", wm=True))
-    horizons = {cfg["K"], cfg["H"], *config["horizons"]}
-    horizons.update(cfg["K"] + b for b in config["horizons"])
+    lengths = set(config["horizons"])
+    if config.get("shooting_horizon"):
+        lengths.add(config["shooting_horizon"])
+    horizons = {cfg["K"], cfg["H"], *lengths}
+    horizons.update(cfg["K"] + b for b in lengths)
     diagnostics.validation(
         "pushing",
         data,

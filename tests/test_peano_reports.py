@@ -51,7 +51,7 @@ def test_fresh_grid_denominator_and_separate_zero():
         pushing_report.check_groups(groups, cfg)
 
 
-def _fake_result(tmp_path):
+def _fake_result(tmp_path, **options):
     config = {
         "study": "pushing",
         "seeds": [1],
@@ -63,6 +63,7 @@ def _fake_result(tmp_path):
         "run_id": "fictional",
         "wandb": "disabled",
         "confirm": False,
+        **options,
     }
     groups = _groups(pushing.settings(config))
     base = tmp_path / pushing.base_id(1)
@@ -99,7 +100,8 @@ def _fake_result(tmp_path):
         events = []
         for j, (_, q, rows) in enumerate(groups):
             x = np.zeros((len(rows), 97 - q, 8))
-            if name == "Shooting":
+            missed = name == "Shooting" and task["B"] == 8
+            if missed:
                 x[:, -1, 4] = 0.25
             np.savez(
                 folder / f"eval-{j}.npz", x=x, u=np.zeros((len(rows), 96 - q, 2)), goal=np.zeros(3)
@@ -113,7 +115,7 @@ def _fake_result(tmp_path):
                         handoff_step=q,
                         policy=name,
                         success=True,
-                        final_success=name != "Shooting",
+                        final_success=not missed,
                         distinct_labels=len(ids),
                         fallback=False,
                     )
@@ -140,6 +142,21 @@ def test_scores_paired_by_trial_and_seed(tmp_path):
     assert float(primary["delta_success_pp"]) == 0
     assert "delta_final_success_lo" not in primary
     assert "CCIL-MS" in (tables / "report.md").read_text()
+
+
+def test_confirmation_compares_both_shooting_lengths_on_the_same_trials(tmp_path):
+    cfg, task, _ = _fake_result(tmp_path, profile="full", confirm=True, shooting_horizon=16)
+    pushing_report.run(tmp_path, cfg, task)
+    rows = [
+        r
+        for r in _read(tmp_path / "report/deltas.csv")
+        if r["policy"] == "ReCHUNK" and r["geometry"] == "rotation" and r["split"] == "controlled"
+    ]
+    assert {r["trials_per_fit"] for r in rows} == {"1176"}
+    rates = {r["comparator"]: float(r["delta_final_success_pp"]) for r in rows}
+    assert rates["Shooting"] == 100
+    assert rates["Shooting B=16"] == 0
+    assert rates["Standard PATCH"] == 0
 
 
 @pytest.mark.parametrize("file", ["cohort.json", "evaluation.csv"])

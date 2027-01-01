@@ -41,6 +41,8 @@ def configuration(a):
     confirm = a.confirm
     if confirm and (a.study != "pushing" or a.profile != "full"):
         raise ValueError("--confirm requires pushing --profile full")
+    if not confirm and a.shooting_horizon is not None:
+        raise ValueError("--shooting-horizon requires --confirm")
     if a.study != "pushing" and (a.kinds or a.horizons or a.geometries):
         raise ValueError("Only pushing takes --kinds, --horizons or --geometries")
     if a.study != "pendulum" and a.data_seed is not None:
@@ -68,6 +70,8 @@ def configuration(a):
     else:
         if confirm and (len(a.geometries or []) != 1 or len(a.horizons or []) != 1):
             raise ValueError("Lock exactly one --geometries choice and one --horizons value")
+        if confirm:
+            cfg["shooting_horizon"] = a.shooting_horizon or a.horizons[0]
         k8 = a.study == "k8"
         cfg.update(
             kinds=_unique(a.kinds or (KINDS if k8 or confirm else ["exact"]), "dynamics"),

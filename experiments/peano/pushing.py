@@ -103,6 +103,7 @@ def stages(
     geometries: list[str],
     shards: int,
     confirm: bool = False,
+    shooting_horizon: int | None = None,
 ) -> list[dict]:
     """The proposal index, never its assigned process, determines each random draw."""
     from rechunk.recovery.cli import PILOT, PUSHING
@@ -118,6 +119,8 @@ def stages(
         raise ValueError("Unsupported dynamics or geometry")
     if any(type(b) is not int or b not in (8, 12, 16) for b in horizons):
         raise ValueError("Choose B from 8, 12 and 16")
+    if shooting_horizon is not None and (not confirm or shooting_horizon not in (8, 12, 16)):
+        raise ValueError("A separate shooting horizon is only available for confirmation")
     if confirm and (
         profile != "full"
         or study != "pushing"
@@ -153,7 +156,10 @@ def stages(
                 )
         for method, policy in (("base", "Base"), ("continued", "Continued BC")):
             policies.append(_student(fit, "shared", 0, "standard", method, policy, shards))
-        for kind, b in product(kinds, horizons):
+        lengths = list(horizons)
+        if shooting_horizon is not None and shooting_horizon not in lengths:
+            lengths.append(shooting_horizon)
+        for kind, b in product(kinds, lengths):
             parents = [base_id(fit)]
             if kind != "exact":
                 parents.append(_wm_id(fit, kind))
@@ -161,6 +167,9 @@ def stages(
             if confirm and "standard" not in geometries:
                 variants.extend([("lift", "standard"), ("direct", "standard")])
             variants.extend([("shooting", "standard"), ("fixed", "standard")])
+            if b not in horizons:
+                # Extra CCIL-MS baseline with its own frozen development choice.
+                variants = [("shooting", "standard")]
             for i, (method, geometry) in product(range(shards), variants):
                 teachers.append(
                     {
@@ -177,7 +186,7 @@ def stages(
                 )
             for method, geometry in variants:
                 policies.append(_student(fit, kind, b, geometry, method, PRIMARY[method], shards))
-            if study == "k8" or confirm:
+            if study == "k8" or (confirm and b in horizons):
                 for policy, method in EXTRA.items():
                     policies.append(_student(fit, kind, b, geometries[0], method, policy, shards))
 
@@ -196,7 +205,11 @@ def stages(
 
 def graph(config):
     keys = ("profile", "seeds", "study", "kinds", "horizons", "geometries", "shards")
-    return stages(**{k: config[k] for k in keys}, confirm=config.get("confirm", False))
+    return stages(
+        **{k: config[k] for k in keys},
+        confirm=config.get("confirm", False),
+        shooting_horizon=config.get("shooting_horizon"),
+    )
 
 
 def run(root: Path, config: dict, task: dict) -> None:

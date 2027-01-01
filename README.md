@@ -2,6 +2,7 @@
 
 Start with [RUN_PHASE1.md](RUN_PHASE1.md) for the workstation and Peano sequence. No experiments run on import or installation. From this checkout, `python3 -B -m rechunk plan --software` previews an unbound pilot without training, simulation, submission or creating a manifest.
 
+- [Peano parallel pendulum and planar pushing studies](docs/peano.md)
 - [Optional Pendulum saturation study and run commands](docs/pendulum_boundary.md)
 - [Pendulum BC diagnostics and autonomous policies (1C.0, 1C and 1D)](docs/pendulum_students.md)
 - [PandaPickCube flow matching, local data and CPU playback](docs/panda.md)

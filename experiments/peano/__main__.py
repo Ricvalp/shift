@@ -31,6 +31,12 @@ def parser():
         p.add_argument("--data-seed", type=int, help="Pendulum dataset seed, independent of fits")
         p.add_argument("--confirm", action="store_true", help="Locked, held-out pushing evaluation")
         p.add_argument("--horizons", type=int, nargs="+", choices=(8, 12, 16))
+        p.add_argument(
+            "--shooting-horizon",
+            type=int,
+            choices=(8, 12, 16),
+            help="Include the independently selected CCIL-MS horizon in confirmation",
+        )
         p.add_argument("--geometries", nargs="+", choices=design.GEOMETRIES)
         p.add_argument("--kinds", nargs="+", choices=design.KINDS, help="Teacher dynamics")
         p.add_argument("--shards", type=int, help="Pushing proposal splits per teacher (default 4)")

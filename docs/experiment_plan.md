@@ -4,13 +4,13 @@ Proposed sequence, 1 January 2027 · [Experiment tracker](../EXPERIMENTS.md) · 
 
 **Primary question.** When we give both methods the same demonstrations, correction attempts and policy training budget, which produces a policy that succeeds more often on its own?
 
-Start with two parallel studies. The pendulum tests whether broader correction coverage improves stabilization. Planar pushing tests whether preserving task-relevant motion improves the final pose. Both have working baselines. The new comparisons below require implementation unless marked otherwise.
+Start with two parallel studies. The pendulum tests whether broader correction coverage improves stabilization. Planar pushing tests whether preserving task-relevant motion improves the final pose. Both have working baselines. The [Peano launcher](peano.md) implements the initial studies, independent confirmation and the K=8 comparison. It regenerates the data and teacher decisions on the cluster. Later extensions are listed separately below. Unchecked items remain to be run or reviewed.
 
 ## Execution order
 
 | Priority | Pendulum and theory | Differentiable planar pushing | Decision |
 |---|---|---|---|
-| 1 · Start together | [Coverage and stabilization](#pendulum) using existing labels | [Metric and horizon comparison](#pushing) with exact dynamics | Which effects survive in autonomous policies? |
+| 1 · Start together | [Coverage and stabilization](#pendulum) using the original label protocol | [Metric and horizon comparison](#pushing) with exact dynamics | Which effects survive in autonomous policies? |
 | 2 · Explain the result | Extend recovery to 128 actions. Add shooting to the [two-link arm](#arm) | Test supervision at replanning, then bounded corrections with broader disturbances | Which change accounts for the difference? |
 | 3 · Confirm | Repeat on fresh demonstrations and resets | Freeze one configuration. Test fresh fits and handoffs, then both learned models | Report paired policy success with uncertainty, including reversals |
 | 4 · Extend | [Narrow-passage reaching and PandaPickCube](#transfer) | New pushes with contact changes or clearance constraints | Does the result transfer to another maneuver or task? |

@@ -160,7 +160,7 @@ def _compare(rows, key, policy, scores, fallback, reference):
         )
 
 
-def _one_seed(root, cfg, stages, seed, tables):
+def _one_seed(root, cfg, stages, seed, tables, shooting_horizon=None):
     base = root / pushing.base_id(seed)
     bank = read_json(base / "proposals.json")
     groups = read_json(base / "handoffs.json")
@@ -215,6 +215,9 @@ def _one_seed(root, cfg, stages, seed, tables):
             if geom != "standard" and (kind, b, "standard", policy) in result:
                 _, reference, flagged = result[kind, b, "standard", policy]
                 refs.append(("Standard PATCH", reference, flagged))
+            if shooting_horizon is not None and shooting_horizon != b:
+                _, reference, flagged = result[kind, shooting_horizon, "standard", "Shooting"]
+                refs.append((f"Shooting B={shooting_horizon}", reference, flagged))
         if policy == "Matched PATCH":
             refs.append(result[kind, b, geom, "Matched shooting"])
         if policy == "Paired lift":
@@ -300,20 +303,25 @@ def _text(config, summary, deltas):
                 "Any comparison with a fallback is flagged and cannot establish label quality."
             ),
             "",
-            "| Dynamics | B | Geometry | Training starts | Difference | Interval | Valid pairs |",
-            "|---|---:|---|---|---:|---|---:|",
+            "| Dynamics | PATCH B | CCIL-MS B | Geometry | Training starts | Difference | Interval | Valid pairs |",
+            "|---|---:|---:|---|---|---:|---|---:|",
         ]
     )
     for row in deltas:
-        if row["split"] == "controlled" and row["comparator"] in ("Shooting", "Matched shooting"):
+        comparator = row["comparator"]
+        independent = comparator.startswith("Shooting B=")
+        if row["split"] == "controlled" and (
+            independent or comparator in ("Shooting", "Matched shooting")
+        ):
             ci = (
                 "—"
                 if row["fits"] < 2
                 else f"[{row['delta_final_success_lo']:+.2f}, {row['delta_final_success_hi']:+.2f}]"
             )
             pool = "shared" if row["policy"] == "Matched PATCH" else "all"
+            shot = config["shooting_horizon"] if independent else row["B"]
             out.append(
-                f"| {row['kind']} | {row['B']} | {row['geometry']} | {pool} | "
+                f"| {row['kind']} | {row['B']} | {shot} | {row['geometry']} | {pool} | "
                 f"{show(row['delta_final_success_pp'], '+.2f')} | {ci} | {row['fits']}/{len(config['seeds'])} |"
             )
     out.extend(
@@ -341,7 +349,7 @@ def run(root, config, task):
     stages = {s["name"]: s["tasks"] for s in pushing.graph(config)}
     tables = {"teachers": [], "seeds": [], "paired": []}
     for seed in config["seeds"]:
-        _one_seed(root, cfg, stages, seed, tables)
+        _one_seed(root, cfg, stages, seed, tables, config.get("shooting_horizon"))
     tables["summary"] = list(_summary(tables["seeds"], config["seeds"]))
     tables["deltas"] = list(_summary(tables["paired"], config["seeds"], True))
     for name, rows in tables.items():
