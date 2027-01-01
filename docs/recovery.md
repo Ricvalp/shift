@@ -195,6 +195,8 @@ python -m rechunk recovery pushing --shooting --profile full --seed 3321 \
 
 The summary command requires completed full runs and a fresh report directory. It verifies source receipts and writes `sources.json`, `seeds.csv` and `summary.csv`. Each fit receives equal weight. The reported difference is PATCH minus the comparator, as a fraction. The sample standard deviation across paired differences stays blank with fewer than two available fits. Missing comparisons retain their seed IDs. The five fits still share one reference and goal.
 
+The [replanning study](pushing_horizons.md) uses these five full fits to compare two, four and eight commands per policy call. Its second stage regenerates the data and trains with eight-command prefixes.
+
 #### What changes in 1B
 
 - **Solver.** [Bounded single shooting](../rechunk/recovery/shooting.py) is a CCIL-inspired adaptation. It optimizes the eight two-dimensional commands from the same model-predicted state as PATCH. It minimizes squared scaled terminal residual with a damped least-squares step, using the full discrete endpoint Jacobian. Bounds of ±0.25 m/s per component are enforced inside the subproblem. There is no penalty for deviating from the expert along the way. Direct projection still minimizes rollout displacement subject to terminal equality.

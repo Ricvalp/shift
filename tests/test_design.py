@@ -272,13 +272,19 @@ def test_complete_bank_and_equal_count():
 def test_guide_shell_syntax_and_cli_names():
     import re
 
+    from experiments.pushing_horizons.__main__ import arguments as horizon_args
+
     # Parse only. No scientific command or shell block is executed.
     cli = parser()
     for path in [ROOT / "RUN_PHASE1.md", *(ROOT / "docs").glob("*.md")]:
         for block in re.findall(r"```bash\n(.*?)```", path.read_text(), re.S):
             subprocess.run(["bash", "-n"], input=block, check=True, text=True)
-            for line in block.splitlines():
+            # Bash joins continued command lines before splitting the arguments.
+            for line in block.replace("\\\n", "").splitlines():
                 line = line.removeprefix("# ")
+                if line.startswith("python -m experiments.pushing_horizons "):
+                    horizon_args(shlex.split(line)[3:])
+                    continue
                 if not line.startswith("python -m rechunk "):
                     continue
                 args = shlex.split(line.split(" > ")[0])[3:]

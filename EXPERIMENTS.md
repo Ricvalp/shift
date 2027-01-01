@@ -1,8 +1,8 @@
 # SHIFT experiment tracker
 
-**Updated 31 December 2026** · [Original plan](prompt.md) · [Pendulum addendum](SHIFT-pendulum-addendum.md) · [Manuscript](paper/experiments.tex) · [Reviewed archive](results/final/README.md)
+**Updated 1 January 2027** · [Original plan](prompt.md) · [Pendulum addendum](SHIFT-pendulum-addendum.md) · [Manuscript](paper/experiments.tex) · [Reviewed archive](results/final/README.md)
 
-**Next planned runs** — Run the [pendulum model and solver diagnostics](docs/pendulum_ab.md) and review the [full PATCH and shooting comparison](docs/recovery.md#1b-shooting-comparison) in [1B, differentiable planar pushing](#1b-differentiable-planar-pushing), seeds 3322–3325. The [full run for seed 3321](results/PUSHING_SHOOTING_3321_REVIEW.md) is verified. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
+**Latest reviews** · [Pendulum model and solver diagnostics](results/final/experiment-1/pendulum-ab/README.md) and [five-seed planar pushing comparison](results/final/experiment-1/pushing-shooting/README.md) are complete. The [pendulum data sweep](#1a-pendulum-recovery) remains open. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
 
 ## Progress at a glance
 
@@ -11,9 +11,9 @@
 | [0. Two-link arm](#0-two-link-arm) | **Complete, archived** | Optional waypoint and scalar sweeps |
 | [1. Planar reaching](#1-planar-reaching) | **Complete, archived** | Optional tighter numerical check |
 | [1A. Pendulum recovery](#1a-pendulum-recovery) | **Pilot complete, full 2/61** | 59 world-model conditions in the original sweep |
-| [1A. Learned-model diagnostics](#1a-learned-model-diagnostics) | **Three frozen models and A/B check complete** | Full A and B1–B3 across all 400 starts |
+| [1A. Learned-model diagnostics](#1a-learned-model-diagnostics) | **Full A and B1–B3 complete, archived** | One fit seed and eight training demonstrations |
 | [1A addendum. Torque limits](#1a-addendum-torque-limits) | **Three primary settings complete** | Four control settings, solver checks, full scaling and model mismatch |
-| [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Pilot and full complete with shooting for seed 3321** | Four additional seeds and paired summary |
+| [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Five full seeds and frozen replanning study complete, archived** | [Stage 2](docs/pushing_horizons.md) with eight-command prefixes and retraining |
 | [1C.0. Pendulum BC diagnosis](#1c0-pendulum-bc-diagnosis) | **Complete** | Diagnostic reference for student training |
 | [1C and 1D. Pendulum policies](#1c-and-1d-pendulum-policies) | **Pilot and full complete** | Optional shorter correction, faster replanning and coverage controls |
 | [2. Public Push-T](#2-public-push-t) | **Pilot A and longer-model repeat complete** | Pilot B and full student study on hold |
@@ -24,7 +24,7 @@
 
 Experiments 0–5 follow the [original numbering](prompt.md). The pendulum studies and compliant pushing (1A–1D) were added later. The letters A–F within the torque addendum refer only to that study.
 
-**How to maintain this file.** Check a box after verifying the named run and its methods. Record the seed, data or reference IDs, and a report link. Keep a pilot separate from a full run. Unchecked items are unfinished. *Optional* and *proposed* items are separate from the main plan. Links into `runs/` and `results/` refer to the workstation. Only the two deterministic main results and the public replay inputs are currently in `results/final/`.
+**How to maintain this file.** Check a box after verifying the named run and its methods. Record the seed, data or reference IDs, and a report link. Keep a pilot separate from a full run. Unchecked items are unfinished. *Optional* and *proposed* items are separate from the main plan. Links into `runs/` and `results/` refer to the workstation. The [archive index](results/final/README.md) lists the reviewed copies.
 
 ### Method names and metrics
 
@@ -93,10 +93,12 @@ The [learned-model extension](runs/pendulum-learned/report.md) uses the eight cl
 
 - [x] **Frozen controls.** Verified receipts for CCIL-style, standard one-step and multistep ReLU models. Each tests unchanged commands, eight-restart shooting, direct projection, fixed metric, PATCH and torque-constrained PATCH.
 - [x] **[A/B end-to-end check](runs/pendulum-ab-check/report.md).** All 15 cells completed at seed 3321. The eight perturbations share one anchor (episode 82, step 35). All 1,008 recorded-target control decisions matched the archive and all 158 accepted decisions had physical audits. All seven verified recoveries came from the same perturbation. Use the full study for comparisons.
-- [ ] **A. Model error.** Apply all three models to fixed expert, perturbed and exact-corrected trajectories. Compare prediction and derivative errors and recognition of successful commands.
-- [ ] **B1. Target.** Run the same six methods under both the recorded target and the model replay target. Compare the recorded arm against the archived decisions.
-- [ ] **B2. Activations.** Compare standard ReLU against SiLU, Softplus and tanh using the same data, initialization seed and 800 updates. Repeat A and B1 on each fit.
-- [ ] **B3. Endpoint tolerance.** Compare equality-constrained PATCH with the endpoint-ball solver on all three original models and both targets. Keep the physical test fixed.
+- [x] **A. Model error.** All three original models saw the same expert, perturbed and exact-corrected trajectories. They recognized only 5–7 of the 279 physically valid corrections against the recorded target. [Model diagnostics](runs/pendulum-ab/diagnostics.csv)
+- [x] **B1. Target.** All six methods tested with the recorded and replay targets. All 50,400 recorded-target decisions matched the prior study. Constrained PATCH recovered 0/400 at B=64 for all three ReLU models under either target.
+- [x] **B2. Activations.** Repeated A and B1 with SiLU, Softplus and tanh, holding data, seed and 800 updates fixed. With the recorded target, Softplus constrained PATCH verified 73/400 at B=16 and 3/400 at B=64. Shooting verified 87/400 and 10/400 respectively.
+- [x] **B3. Endpoint tolerance.** On the three ReLU models and both targets, the endpoint-ball solver verified at most 2/400 at B=64 with the physical criterion unchanged.
+
+[Full A/B review and archive](results/final/experiment-1/pendulum-ab/README.md) · [All 15 stages](runs/pendulum-ab/report.md) · [Paired outcomes](runs/pendulum-ab/paired.csv)
 
 ## 1A addendum. Torque limits
 
@@ -145,7 +147,7 @@ Constrained PATCH recovered **279, 357 and 312** of 400 starts in the first thre
 ### F. Model mismatch
 
 - [ ] **Analytic mismatch.** Keep true gravity fixed. Vary teacher gravity by 0, ±2% and ±5% for D=3 and 2.5 at C=S=3. Compare ordinary, shared and constrained PATCH with direct on 32 starts at B=8, 32, 64. Use both the recorded target and the model's expert replay target. Check residual decomposition, physical recovery and frozen-BC utility.
-- [ ] **[Learned dynamics comparison](docs/recovery.md#constrained-patch-with-learned-pendulum-dynamics), implemented and awaiting execution.** Test constrained PATCH against shooting, ordinary PATCH, direct, fixed metric and unchanged commands on the original 400 starts. Use the frozen CCIL-style WM and fit the standard and multistep WMs on the same eight demonstrations. Report verified recovery with the recorded target at each horizon, across horizons and at the first model-accepted horizon. Keep this separate from the analytic mismatch study.
+- [x] **[Learned dynamics comparison](runs/pendulum-learned/report.md).** Compared constrained PATCH against shooting, ordinary PATCH, direct, fixed metric and unchanged commands on the original 400 starts with three frozen WMs. The [A/B review](results/final/experiment-1/pendulum-ab/README.md) verifies the recorded-target results and compares both targets.
 
 ## 1B. Differentiable planar pushing
 
@@ -181,14 +183,23 @@ The shared training sets contain 168, 161 and 159 proposals, respectively. PATCH
 
 The expanded study keeps all nine rows above and adds **Shooting**, **Matched PATCH** and **Matched shooting**. The solver is a CCIL-inspired adaptation. It uses up to eight initializations with at most 50 bounded Levenberg–Marquardt steps each. The figures in the table above predate this comparison.
 
-Repeat the **entire full design** above, including the three dynamics conditions, controls and common-proposal comparisons. These additional seed IDs are suggested. Keep `data_seed=3321`, the reference, goal, training budgets and evaluation grid fixed. Change the run seed and use a separate output directory per fit. Within each seed, reuse the same base, proposals and paired evaluation noise across methods. The seed also affects proposal draws and sampling noise.
+All five fits used the **entire full design** above, including three dynamics conditions, controls and common-proposal comparisons. The data seed 3321, reference, goal, training budgets and evaluation grid stayed fixed. The run seed affects training, proposal draws and sampling noise. Within each seed the methods shared the same base, proposals and evaluation noise.
 
-- [ ] 3322
-- [ ] 3323
-- [ ] 3324
-- [ ] 3325
-- [ ] **Aggregate by seed.** Report all five expanded fits and paired differences against continued BC, direct and shooting, including both shared training sets. Five training seeds still cover one demonstration and one goal.
-- [ ] **Optional follow-ups.** Vary demonstration and goal separately, isolate geometric features from the multistep loss, and compare executing four versus eight commands from the same fitted policy.
+- [x] [3322](runs/pushing-shooting-3322/policy.csv)
+- [x] [3323](runs/pushing-shooting-3323/policy.csv)
+- [x] [3324](runs/pushing-shooting-3324/policy.csv)
+- [x] [3325](runs/pushing-shooting-3325/policy.csv)
+- [x] **[Five-seed review and archive](results/final/experiment-1/pushing-shooting/README.md).** PATCH and shooting beat continued BC in all 15 controlled comparisons. Mean final-frame differences for PATCH versus shooting were −0.14, −1.48 and −0.41 percentage points for exact, standard and multistep dynamics. On shared proposals these became −0.26, +0.09 and −0.12. [Paired differences against BC, direct and shooting](results/pushing-shooting-five-seeds/summary.csv)
+- [ ] **Optional follow-ups.** Vary demonstration and goal separately and isolate geometric features from the multistep loss.
+
+### Execution interval and correction length
+
+The [two-stage protocol](docs/pushing_horizons.md) keeps H=16 and B=8. Both stages cover seeds 3321–3325 and all three teacher dynamics. Each reports any-frame and final-frame task success, full-state tracking and T pose errors. [Stage 1 progress](runs/pushing-horizons/progress.json)
+
+- [x] **Stage 1, archived K=4.** Re-scored the original [frozen policies](runs/pushing-horizons/k4/report/report.md) against the original handoffs. All selected trial scores matched the saved evaluations.
+- [x] **[Stage 1, K=8](runs/pushing-horizons/comparison-k8.md).** Replanning every eight commands reduced PATCH's step-eight state error but lowered its mean final success by 1.21, 0.92 and 0.83 percentage points relative to K=4 for exact, standard and multistep dynamics respectively. All 144,960 trial records verified.
+- [x] **[Stage 1, K=2](results/final/experiment-1/pushing-horizons/README.md).** All 144,960 trial records verified. PATCH gained 0.10, 0.14 and 0.29 percentage points in final success over K=4 with exact, standard and multistep dynamics. Against shooting at K=2 the differences were +0.68, −0.39 and −0.26 points. [All three intervals](runs/pushing-horizons/comparison.md)
+- [ ] **Stage 2, K=B=8.** Implemented separately. Generate eight-command prefixes, regenerate the corrective training sets, retrain and evaluate all 12 policies. Handoffs change, so the clean comparison of replanning intervals comes from Stage 1.
 
 [Study protocol](docs/recovery.md) · [Simulator and WMs](docs/pushing_model.md) · [Teacher results](runs/pushing-full/summary.csv) · [Motion gallery](runs/pushing-full/motion.html) · [Corrections figure](paper/figures/pushing-corrections.pdf)
 
