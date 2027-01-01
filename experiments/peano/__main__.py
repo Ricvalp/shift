@@ -1,0 +1,86 @@
+"""Plan or submit independent PATCH experiments on Peano. Plans are read-only."""
+
+import argparse
+import os
+from pathlib import Path
+
+from . import design, slurm
+
+
+def _bounded(maximum):
+    def parse(value):
+        if not 1 <= int(value) <= maximum:
+            raise argparse.ArgumentTypeError(f"Expected 1..{maximum}")
+        return int(value)
+
+    return parse
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cmds = cli.add_subparsers(dest="action", required=True)
+    for action in ("plan", "submit"):
+        p = cmds.add_parser(action, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+        p.add_argument("study", choices=("pendulum", "pushing", "k8"))
+        if action == "submit":
+            p.add_argument("--out", type=Path, required=True, help="New run directory")
+        else:
+            p.add_argument("--json", action="store_true", help="Print all task definitions")
+        p.add_argument("--profile", choices=("pilot", "full"), default="pilot")
+        p.add_argument("--seeds", type=int, nargs="+", help="Paired policy fit seeds")
+        p.add_argument("--data-seed", type=int, help="Pendulum dataset seed, independent of fits")
+        p.add_argument("--confirm", action="store_true", help="Locked, held-out pushing evaluation")
+        p.add_argument("--horizons", type=int, nargs="+", choices=(8, 12, 16))
+        p.add_argument("--geometries", nargs="+", choices=design.GEOMETRIES)
+        p.add_argument("--kinds", nargs="+", choices=design.KINDS, help="Teacher dynamics")
+        p.add_argument("--shards", type=int, help="Pushing proposal splits per teacher (default 4)")
+        p.add_argument("--partition", choices=design.GPU, default="gpuq", help="GPU jobs")
+        p.add_argument("--cpu-partition", choices=design.GPU, default="gpuq", help="CPU-only jobs")
+        p.add_argument("--cpu-workers", type=_bounded(32), default=16, help="CPU tasks per job")
+        p.add_argument(
+            "--gpu-workers", type=_bounded(8), default=4, help="Concurrent clients on one GPU"
+        )
+        p.add_argument(
+            "--max-parallel", type=_bounded(1001), default=16, help="Per-array concurrency cap"
+        )
+        p.add_argument("--wandb", choices=["disabled", "offline", "online"], default="disabled")
+        p.add_argument("--project", default=os.environ.get("WANDB_PROJECT") or "shift")
+    for action in ("status", "resume"):
+        p = cmds.add_parser(action)
+        p.add_argument("out", type=Path)
+        if action == "status":
+            p.add_argument(
+                "--verify", action="store_true", help="Hash artifacts and require completion"
+            )
+    p = cmds.add_parser("worker", help="Internal compute-node entry point")
+    p.add_argument("out", type=Path)
+    p.add_argument("selection", type=Path)
+    p.add_argument("checksum")
+    p.add_argument("index", type=int)
+    return cli
+
+
+def main():
+    args = parser().parse_args()
+    if args.action == "worker":
+        from .worker import bundle
+
+        return bundle(args.out, args.selection, args.checksum, args.index)
+    if args.action == "status":
+        return slurm.status(args.out.resolve(), args.verify)
+    if args.action == "resume":
+        return slurm.submit(args.out.resolve())
+    plan = design.build(args)
+    if args.action == "submit":
+        return slurm.submit(args.out.resolve(), plan)
+    if args.json:
+        from rechunk.io import encode
+
+        print(encode(plan))
+    else:
+        slurm.describe(plan)
+        print("Read-only preview. No jobs submitted.")
+
+
+if __name__ == "__main__":
+    main()

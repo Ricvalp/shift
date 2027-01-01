@@ -51,6 +51,31 @@ def dynamics(module, model=None):
     return Dynamics(step, jac, np.asarray(module.STATE_SCALE), module.ACTION_LIMIT, module.ANGLE)
 
 
+def pushing_state_weights(geometry, horizon, replan_at):
+    """Diagonal costs on the normalized, pre-action states x_0 through x_{B-1}.
+
+    The action cost and full terminal constraint use their original scales.
+    In particular, x_K is the state *after* executing K commands.
+    """
+    from . import pushing
+
+    if geometry == "standard":
+        return None
+    weights = np.ones((horizon, len(pushing.STATE_SCALE)))
+    if geometry == "pose":
+        tolerance = [pushing.POS_TOLERANCE, pushing.POS_TOLERANCE, pushing.ANGLE_TOLERANCE]
+        weights[:, 2:5] = (pushing.STATE_SCALE[2:5] / tolerance) ** 2
+    elif geometry == "rotation":
+        weights[:, [pushing.ANGLE, 7]] = 4.0
+    elif geometry == "replan":
+        if not 0 < replan_at < horizon:
+            raise ValueError("Replan geometry needs an intermediate state with 0 < K < B")
+        weights[replan_at] = 4.0
+    else:
+        raise ValueError(f"Unknown pushing geometry {geometry!r}")
+    return weights
+
+
 def sensitivities(A, B):
     """State derivatives w.r.t. [initial state, flattened physical controls].
 
@@ -74,7 +99,19 @@ class MarkovSystem:
     the initial anchor feasible and accounts for drift in every tangent.
     """
 
-    def __init__(self, dyn, anchor, query, commands, target, method, options, source=None):
+    def __init__(
+        self,
+        dyn,
+        anchor,
+        query,
+        commands,
+        target,
+        method,
+        options,
+        source=None,
+        *,
+        state_weights=None,
+    ):
         self.ad = self
         self.dyn = dyn
         self.start = np.asarray(anchor)
@@ -85,6 +122,14 @@ class MarkovSystem:
         self.expert = np.asarray(commands, dtype=np.float64) / dyn.limit
         self.B, self.a = self.expert.shape
         self.d = len(self.start)
+        self.state_factors = None
+        if state_weights is not None:
+            w = np.asarray(state_weights, dtype=np.float64)
+            if w.shape != (self.B, self.d) or not np.isfinite(w).all() or np.any(w <= 0):
+                raise ValueError("Expected finite positive weights for each pre-action coordinate")
+            if method == "fixed":
+                raise ValueError("Fixed action transport has no state weights")
+            self.state_factors = np.sqrt(w)
         self.log = dict(
             model_calls=0, derivative_calls=0, max_tangent_residual=0.0, max_kkt_residual=0.0
         )
@@ -128,11 +173,16 @@ class MarkovSystem:
             dh = A @ dh + B @ dp
         return h, checked(dh)
 
+    def _embedding(self, states, v):
+        x = states[:-1] / self.dyn.scale
+        if self.state_factors is not None:
+            x *= self.state_factors
+        return np.c_[x, v].ravel() / np.sqrt(self.B)
+
     def _primal(self, x, v):
         self.log["model_calls"] += self.B
         states = self.dyn.path(x, v * self.dyn.limit)
-        psi = np.c_[states[:-1] / self.dyn.scale, v].ravel() / np.sqrt(self.B)
-        return psi, states[-1] / self.dyn.scale
+        return self._embedding(states, v), states[-1] / self.dyn.scale
 
     def values(self, h, v):
         s, x = h
@@ -147,17 +197,20 @@ class MarkovSystem:
         X = self.dyn.path(x, u)
         A, B = self.dyn.jac(X[:-1], u)
         L = sensitivities(A, B) / self.dyn.scale[None, :, None]
+        # Weight both initial-state and action derivatives before taking
+        # J'J and J' dh_psi. L[-1] belongs exclusively to the endpoint.
+        if self.state_factors is not None:
+            L[:-1] *= self.state_factors[..., None]
         m = self.d
         F = L[:, :, m:] * self.dyn.limit
         J = np.concatenate([F[:-1], np.eye(u.size).reshape(self.B, self.a, -1)], axis=1)
-        psi = np.c_[X[:-1] / self.dyn.scale, v].ravel()
         de = dp = None
         if dh is not None:
             dot = L[:, :, :m] @ dh
             de = dot[-1] - self.drift
             dp = np.c_[dot[:-1], np.zeros_like(v)].ravel() / np.sqrt(self.B)
         return Rollout(
-            psi / np.sqrt(self.B),
+            self._embedding(X, v),
             X[-1] / self.dyn.scale - s * self.drift,
             J.reshape(-1, u.size) / np.sqrt(self.B),
             F[-1],
@@ -253,7 +306,16 @@ _DEFAULT_OPTIONS = Options()
 
 
 def correct(
-    dyn, anchor, query, commands, method, *, target=None, source=None, options=_DEFAULT_OPTIONS
+    dyn,
+    anchor,
+    query,
+    commands,
+    method,
+    *,
+    target=None,
+    source=None,
+    options=_DEFAULT_OPTIONS,
+    state_weights=None,
 ):
     if method not in {"direct", "fixed", "lift"}:
         raise ValueError(method)
@@ -261,7 +323,17 @@ def correct(
     log = {}
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            system = MarkovSystem(dyn, anchor, query, commands, target, method, options, source)
+            system = MarkovSystem(
+                dyn,
+                anchor,
+                query,
+                commands,
+                target,
+                method,
+                options,
+                source,
+                state_weights=state_weights,
+            )
             log = system.log
             v = projection(system) if method == "direct" else continuation(system, None)
             actions = checked(v * dyn.limit)

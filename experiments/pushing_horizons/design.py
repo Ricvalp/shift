@@ -79,9 +79,12 @@ def check_groups(groups, cfg):
             expected = [
                 ("controlled", group, i, dx, dy)
                 for dx in cfg["offsets"]
-                for dy in cfg["offsets"]
+                for dy in cfg.get("offsets_y", cfg["offsets"])
                 for i in draws
-            ] + [("natural", group, i, None, None) for i in draws]
+            ]
+            if "offsets_y" in cfg and 0 not in cfg["offsets_y"]:
+                expected.extend(("zero", group, i, 0, 0) for i in draws)
+            expected.extend(("natural", group, i, None, None) for i in draws)
         observed = [(r["type"], r["phase"], r["draw"], r.get("dx"), r.get("dy")) for r in rows]
         if q != phases[group] or observed != expected:
             raise ValueError(f"Wrong handoff or reordered draws in {group}")

@@ -1,0 +1,165 @@
+"""Build the scientific graph and pack independent tasks into single-node allocations."""
+
+import re
+from importlib import metadata
+from pathlib import Path
+
+from rechunk.io import ROOT, code_id, digest, sha256, versions
+
+GPU = {"aiq": "b200", "gpuq": "h200"}
+KINDS = ("exact", "standard", "multistep")
+GEOMETRIES = ("standard", "pose", "rotation", "replan")
+SCHEMA = 1
+
+
+def software():
+    """Fingerprint code that can run in a worker, without importing Torch at submission."""
+    paths = [
+        *(ROOT / "experiments").rglob("*.py"),
+        *(ROOT / "hpc" / "peano").glob("*.*"),
+    ]
+    deps = versions()
+    for package in ("wandb", "pillow"):
+        try:
+            deps[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            deps[package] = None
+    return {
+        "core": code_id(),
+        "extensions": digest({str(f.relative_to(ROOT)): sha256(f) for f in paths if f.is_file()}),
+        "dependencies": deps,
+    }
+
+
+def _unique(values, what):
+    if not values or len(set(values)) != len(values):
+        raise ValueError(f"Expected nonempty distinct {what}")
+    return list(values)
+
+
+def configuration(a):
+    confirm = a.confirm
+    if confirm and (a.study != "pushing" or a.profile != "full"):
+        raise ValueError("--confirm requires pushing --profile full")
+    if a.study != "pushing" and (a.kinds or a.horizons or a.geometries):
+        raise ValueError("Only pushing takes --kinds, --horizons or --geometries")
+    if a.study != "pendulum" and a.data_seed is not None:
+        raise ValueError("Only pendulum takes --data-seed")
+    if a.study == "pendulum" and a.shards is not None:
+        raise ValueError("Pendulum automatically shards by anchor")
+    first = 4321 if confirm else 3321
+    seeds = _unique(a.seeds or range(first, first + (5 if a.profile == "full" else 1)), "seeds")
+    if confirm and set(seeds).intersection(range(3321, 3326)):
+        raise ValueError("Confirmation needs new fit seeds")
+    if any(not 0 < s < 2**31 for s in seeds):
+        raise ValueError("Use positive 31-bit fit seeds")
+    cfg = {
+        "study": a.study,
+        "profile": a.profile,
+        "seeds": seeds,
+        "wandb": a.wandb,
+        "confirm": confirm,
+        "project": a.project,
+    }
+    if a.study == "pendulum":
+        cfg["data_seed"] = a.data_seed if a.data_seed is not None else 3321
+        if not 0 < cfg["data_seed"] < 2**31:
+            raise ValueError("Use a positive 31-bit data seed")
+    else:
+        if confirm and (len(a.geometries or []) != 1 or len(a.horizons or []) != 1):
+            raise ValueError("Lock exactly one --geometries choice and one --horizons value")
+        k8 = a.study == "k8"
+        cfg.update(
+            kinds=_unique(a.kinds or (KINDS if k8 or confirm else ["exact"]), "dynamics"),
+            horizons=_unique(a.horizons or ([8] if k8 else [8, 16]), "horizons"),
+            geometries=_unique(a.geometries or (["standard"] if k8 else GEOMETRIES), "metrics"),
+            shards=a.shards if a.shards is not None else 4,
+        )
+        if not 1 <= cfg["shards"] <= (12 if a.profile == "pilot" else 96):
+            raise ValueError("Invalid number of proposal shards")
+    return cfg
+
+
+def graph(config):
+    if config["study"] == "pendulum":
+        from . import pendulum
+
+        return pendulum.stages(config["profile"], config["seeds"], data_seed=config["data_seed"])
+    from . import pushing
+
+    return pushing.graph(config)
+
+
+def validate(stages):
+    """Tasks own disjoint directories. Dependencies must point strictly upstream."""
+    seen = {}
+    ids = set()
+    for stage in stages:
+        name = stage["name"]
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name in seen:
+            raise ValueError(f"Invalid or duplicate stage {name}")
+        if not stage["tasks"] or not set(stage["after"]) <= seen.keys():
+            raise ValueError(f"Empty stage or missing predecessors for {name}")
+        parents = {t for s in stage["after"] for t in seen[s]}
+        current = set()
+        for task in stage["tasks"]:
+            key = task["id"]
+            parts = Path(key).parts
+            if (
+                not parts
+                or str(Path(key)) != key
+                or Path(key).is_absolute()
+                or any(not re.fullmatch(r"[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]*", p) for p in parts)
+                or parts[0] in {"plan.json", "logs", "submissions"}
+            ):
+                raise ValueError(f"Bad task path {key}")
+            if task["stage"] != name or key in ids:
+                raise ValueError(f"Inconsistent or duplicate task {key}")
+            if not set(task.get("depends", [])) <= parents:
+                raise ValueError(f"Missing dependency for {key}")
+            ids.add(key)
+            current.add(key)
+        seen[name] = parents | current
+    if not seen or any(str(p) in ids for k in ids for p in Path(k).parents):
+        raise ValueError("Empty plan or overlapping task directories")
+
+
+def build(args):
+    cfg = configuration(args)
+    stages = graph(cfg)
+    validate(stages)
+    options = {
+        "gpu_partition": args.partition,
+        "cpu_partition": args.cpu_partition,
+        "cpu_workers": args.cpu_workers,
+        "gpu_workers": args.gpu_workers,
+        "max_parallel": args.max_parallel,
+    }
+    plan = {
+        "schema": SCHEMA,
+        "config": cfg,
+        "slurm": options,
+        "software": software(),
+        "stages": stages,
+    }
+    return dict(plan, run_id=digest(plan))
+
+
+def batches(stage, options, done=()):
+    """Group once. Resume removes completed tasks without changing their identities."""
+    n = options["gpu_workers" if stage["gpu"] else "cpu_workers"]
+    pending = [task["id"] for task in stage["tasks"] if task["id"] not in done]
+    return [pending[i : i + n] for i in range(0, len(pending), n)]
+
+
+def resources(stage, options, width):
+    gpu = stage["gpu"]
+    partition = options["gpu_partition" if gpu else "cpu_partition"]
+    # Independent GPU clients also need CPU for dataloading, evaluation and logging.
+    return {
+        "partition": partition,
+        "gres": f"gpu:{GPU[partition]}:1" if gpu else None,
+        "cpus": max(2, 2 * width if gpu else width),
+        "memory": max(16, 12 * width if gpu else 4 * width),
+        "time": "04:00:00" if gpu else "06:00:00",
+    }

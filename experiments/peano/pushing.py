@@ -1,0 +1,244 @@
+"""Plan Experiment 1B as disjoint input, proposal, policy and reduction jobs.
+
+Only a worker opens scientific inputs. Every trained policy, including the two
+shared controls, has a single owner and uses the same evaluation handoffs.
+"""
+
+from argparse import Namespace
+from itertools import product
+from pathlib import Path
+
+from rechunk.io import read_json, write_json
+
+KINDS = ("exact", "standard", "multistep")
+GEOMETRIES = ("standard", "pose", "rotation", "replan")
+CONFIRM_OFFSETS = (-0.075, -0.045, -0.015, 0.0, 0.015, 0.045, 0.075)
+# The two axes each have mean zero. A nonzero y axis keeps all 49 pairs fresh.
+CONFIRM_Y = (-0.075, -0.050, -0.015, 0.005, 0.015, 0.045, 0.075)
+# Keep the original policy/cohort names for comparisons with the local study.
+PRIMARY = {"lift": "ReCHUNK", "direct": "Direct", "shooting": "Shooting", "fixed": "Fixed"}
+EXTRA = {
+    "Duplication": "lift",
+    "Copied": "lift",
+    "Paired lift": "lift",
+    "Paired direct": "direct",
+    "Matched PATCH": "lift",
+    "Matched shooting": "shooting",
+}
+
+
+def base_id(seed):
+    return f"inputs/s{seed}/base"
+
+
+def _wm_id(seed, kind):
+    return f"inputs/s{seed}/{kind}"
+
+
+def settings(config):
+    """Use the workstation's pinned architecture, budgets, RNGs and solver options."""
+    from rechunk.recovery import cli, pushing
+
+    args = Namespace(
+        task="pushing",
+        profile=config["profile"],
+        seed=config["seeds"][0],
+        shooting=True,
+        config=None,
+        workers=1,
+    )
+    cfg = cli.resolve(args, pushing)
+    cfg["K"] = 8 if config["study"] == "k8" else 4
+    cfg["kinds"] = [kind for kind in config["kinds"] if kind != "exact"]
+    if config.get("confirm"):
+        if config["profile"] != "full" or config["study"] != "pushing":
+            raise ValueError("Held-out handoffs are reserved for the full K=4 study")
+        cfg["offsets"] = list(CONFIRM_OFFSETS)
+        cfg["offsets_y"] = list(CONFIRM_Y)
+    return cfg
+
+
+def _teacher_id(fit, kind, b, geometry, method, shard):
+    metric = geometry if method in ("direct", "lift") else "standard"
+    return f"teacher/s{fit}/{kind}/b{b}/{metric}/{method}/{shard:03d}"
+
+
+def _required(method, policy):
+    if policy in ("Matched PATCH", "Matched shooting"):
+        return ("lift", "shooting")
+    if policy in ("Paired lift", "Paired direct"):
+        return ("lift", "direct")
+    if policy in ("Base", "Continued BC"):
+        return ()
+    return (method,)
+
+
+def _student(fit, kind, b, geometry, method, policy, shards):
+    slug = policy.lower().replace(" ", "-")
+    deps = [
+        _teacher_id(fit, kind, b, geometry, source, i)
+        for source in _required(method, policy)
+        for i in range(shards)
+    ]
+    return {
+        "stage": "student",
+        "id": f"student/s{fit}/{kind}/b{b}/{geometry}/{slug}",
+        "depends": [base_id(fit), *deps],
+        "seed": fit,
+        "kind": kind,
+        "B": b,
+        "geometry": geometry,
+        "method": method,
+        "policy": policy,
+    }
+
+
+def stages(
+    profile: str,
+    seeds: list[int],
+    *,
+    study: str,
+    kinds: list[str],
+    horizons: list[int],
+    geometries: list[str],
+    shards: int,
+    confirm: bool = False,
+) -> list[dict]:
+    """The proposal index, never its assigned process, determines each random draw."""
+    from rechunk.recovery.cli import PILOT, PUSHING
+
+    if profile not in ("pilot", "full") or study not in ("pushing", "k8"):
+        raise ValueError("Unknown pushing profile or study")
+    for group in (seeds, kinds, horizons, geometries):
+        if not group or len(set(group)) != len(group):
+            raise ValueError("Expected distinct nonempty seeds, dynamics, horizons and geometries")
+    if any(type(s) is not int or s < 0 for s in seeds):
+        raise ValueError("Invalid pushing seed")
+    if not set(kinds) <= set(KINDS) or not set(geometries) <= set(GEOMETRIES):
+        raise ValueError("Unsupported dynamics or geometry")
+    if any(type(b) is not int or b not in (8, 12, 16) for b in horizons):
+        raise ValueError("Choose B from 8, 12 and 16")
+    if confirm and (
+        profile != "full"
+        or study != "pushing"
+        or len(geometries) != 1
+        or len(horizons) != 1
+        or set(seeds).intersection(range(3321, 3326))
+    ):
+        raise ValueError("Confirmation needs full K=4, one geometry, one B and fresh seeds")
+    if study == "k8" and (
+        set(kinds) != set(KINDS) or tuple(horizons) != (8,) or tuple(geometries) != ("standard",)
+    ):
+        raise ValueError("K=8 requires three dynamics conditions, B=8 and standard geometry")
+    draws = PILOT["pushing"]["draws"] if profile == "pilot" else PUSHING["draws"]
+    pairs = len(PUSHING["train_times"]) * draws
+    if type(shards) is not int or not 1 <= shards <= pairs:
+        raise ValueError(f"Expected 1 to {pairs} teacher shards")
+
+    inputs, teachers, policies = [], [], []
+    for fit in seeds:
+        inputs.append(
+            {"stage": "inputs", "id": base_id(fit), "seed": fit, "kind": "base", "depends": []}
+        )
+        for kind in kinds:
+            if kind != "exact":
+                inputs.append(
+                    {
+                        "stage": "inputs",
+                        "id": _wm_id(fit, kind),
+                        "seed": fit,
+                        "kind": kind,
+                        "depends": [],
+                    }
+                )
+        for method, policy in (("base", "Base"), ("continued", "Continued BC")):
+            policies.append(_student(fit, "shared", 0, "standard", method, policy, shards))
+        for kind, b in product(kinds, horizons):
+            parents = [base_id(fit)]
+            if kind != "exact":
+                parents.append(_wm_id(fit, kind))
+            variants = [(m, g) for g in geometries for m in ("lift", "direct")]
+            if confirm and "standard" not in geometries:
+                variants.extend([("lift", "standard"), ("direct", "standard")])
+            variants.extend([("shooting", "standard"), ("fixed", "standard")])
+            for i, (method, geometry) in product(range(shards), variants):
+                teachers.append(
+                    {
+                        "stage": "teacher",
+                        "id": _teacher_id(fit, kind, b, geometry, method, i),
+                        "seed": fit,
+                        "kind": kind,
+                        "B": b,
+                        "geometry": geometry,
+                        "method": method,
+                        "shard": i,
+                        "depends": parents.copy(),
+                    }
+                )
+            for method, geometry in variants:
+                policies.append(_student(fit, kind, b, geometry, method, PRIMARY[method], shards))
+            if study == "k8" or confirm:
+                for policy, method in EXTRA.items():
+                    policies.append(_student(fit, kind, b, geometries[0], method, policy, shards))
+
+    report = {
+        "stage": "report",
+        "id": "report",
+        "depends": [t["id"] for t in inputs + teachers + policies],
+    }
+    return [
+        {"name": "inputs", "tasks": inputs, "after": [], "gpu": True},
+        {"name": "teacher", "tasks": teachers, "after": ["inputs"], "gpu": False},
+        {"name": "student", "tasks": policies, "after": ["teacher"], "gpu": True},
+        {"name": "report", "tasks": [report], "after": ["student"], "gpu": False},
+    ]
+
+
+def graph(config):
+    keys = ("profile", "seeds", "study", "kinds", "horizons", "geometries", "shards")
+    return stages(**{k: config[k] for k in keys}, confirm=config.get("confirm", False))
+
+
+def run(root: Path, config: dict, task: dict) -> None:
+    """Run one task under the dispatcher's lock. Its receipt is committed by the dispatcher."""
+    from rechunk.recovery.gallery import write_gallery
+    from rechunk.recovery.telemetry import session
+
+    from . import pushing_jobs
+
+    cfg = settings(config)
+    if task.get("B"):
+        cfg["B"] = task["B"]
+        cfg["geometry"] = task["geometry"]
+    out = root / task["id"]
+    stage = task["stage"]
+    name = task["id"].replace("/", "-")
+    group = f"peano-{config['study']}-{config['run_id'][:12]}"
+    info = {
+        "profile": config["profile"],
+        "cfg": cfg,
+        "seed": task["seed"],
+        "device": config["device"],
+        "cells": {name: {"kind": task["kind"]}},
+        "job": task,
+        "group": group,
+        "confirm": config.get("confirm", False),
+    }
+    record = out / "condition.json"
+    if record.exists() and read_json(record) != info:
+        raise ValueError(f"Changed pushing task at {out}")
+    write_json(record, info)
+    # Shard telemetry is aggregated once in the report. Avoid starting hundreds
+    # of very short W&B sessions while retaining all per-proposal audit files.
+    mode = "disabled" if stage == "teacher" else config["wandb"]
+    worker = {
+        "inputs": pushing_jobs.inputs,
+        "teacher": pushing_jobs.teacher,
+        "student": pushing_jobs.student,
+    }[stage]
+    (out / "metrics.jsonl").unlink(missing_ok=True)
+    with session(mode, "pushing", out, group, name, info) as logger:
+        worker(root, config, task, cfg, out, logger)
+        clips = sorted((out / "motion").glob("*.npz"))
+        if clips:
+            write_gallery(out, out / "motion.html", clips)

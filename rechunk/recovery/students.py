@@ -23,7 +23,7 @@ from . import pushing as p
 from .diagnostics import aggregated, compare, derivative_error, rejection_counts
 from .pushing_comparison import POLICY_PAIRS, policy_comparison, shared_ids, teacher_comparison
 from .shooting import shoot
-from .transport import correct, dynamics
+from .transport import correct, dynamics, pushing_state_weights
 
 
 def _net(cfg):
@@ -211,6 +211,12 @@ def make_label(cfg, data, model, spec, method, *, key):
     q = t + cfg["K"]
     b = cfg["B"]
     X, U = data["x"][0], data["u"][0]
+    if not 0 < cfg["K"] <= b <= cfg["H"] or t < 0 or q + cfg["H"] > len(U):
+        raise ValueError("Invalid pushing horizon or incomplete correction window")
+    geometry = cfg.get("geometry", "standard")
+    if geometry != "standard" and method not in ("lift", "direct"):
+        raise ValueError(f"{method} must use standard geometry")
+    weights = pushing_state_weights(geometry, b, cfg["K"])
     ctrl = U[q : q + b]
     query = model.path(X[t], np.asarray(spec["prefix"]))[-1]
     anchor = model.path(X[t], U[t:q])[-1]
@@ -230,6 +236,8 @@ def make_label(cfg, data, model, spec, method, *, key):
         accepted=False,
         cost=cost,
     )
+    if "geometry" in cfg:
+        meta["geometry"] = geometry
     tol = cfg["solver"]["endpoint_tol"]
     # A multi-coordinate error can exceed tol in L2 yet be feasible in
     # L-infinity. Skip these for everyone before shooting tests its first start.
@@ -257,6 +265,7 @@ def make_label(cfg, data, model, spec, method, *, key):
             method,
             options=Options(**cfg["solver"]),
             source=(X[t], U[t:q], np.asarray(spec["prefix"])),
+            state_weights=weights,
         )
     cost["solver_seconds"] = res.diagnostics["seconds"]
     meta.update(diagnostics={k: v for k, v in res.diagnostics.items() if k != "trace"})
@@ -281,6 +290,9 @@ def make_label(cfg, data, model, spec, method, *, key):
     meta["predicted_end_error"] = error
     if error >= miss - 1e-10:
         return dict(meta, reason="no_improvement")
+    if b == cfg["H"]:
+        # A full-length correction has no expert suffix to replay or check.
+        return dict(meta, accepted=True, reason="ok", actions=res.u, suffix_numerical_error=None)
     suffix = U[q + b : q + cfg["H"]]
     follow = model.distance(model.path(final, suffix)[-1], model.path(target, suffix)[-1])
     meta["suffix_numerical_error"] = follow
@@ -584,7 +596,7 @@ def handoffs(cfg, data, base, key):
         nominal = u[t : t + k]
         rows = []
         for dx in cfg["offsets"]:
-            for dy in cfg["offsets"]:
+            for dy in cfg.get("offsets_y", cfg["offsets"]):
                 command = np.clip(nominal + [dx, dy], -p.ACTION_LIMIT, p.ACTION_LIMIT)
                 reached = dynamics(p).path(x[t], command)[-1]
                 for i in range(cfg["repeats"]):
@@ -599,6 +611,21 @@ def handoffs(cfg, data, base, key):
                             state=reached,
                         )
                     )
+        if "offsets_y" in cfg and 0 not in cfg["offsets_y"]:
+            # Keep zero disturbance outside the fresh confirmation grid.
+            reached = dynamics(p).path(x[t], nominal)[-1]
+            rows.extend(
+                {
+                    "type": "zero",
+                    "phase": phase,
+                    "draw": i,
+                    "dx": 0,
+                    "dy": 0,
+                    "prefix": nominal,
+                    "state": reached,
+                }
+                for i in range(cfg["repeats"])
+            )
         natural = sample(
             base,
             np.repeat(x[t : t + 1], cfg["repeats"], axis=0),
@@ -652,7 +679,7 @@ def evaluate(cfg, data, network, key, policy, groups, out):
             else next(
                 i
                 for i, r in enumerate(rows)
-                if r.get("dx") == 0 and r.get("dy") == max(cfg["offsets"])
+                if r.get("dx") == 0 and r.get("dy") == max(cfg.get("offsets_y", cfg["offsets"]))
             )
         )
         examples[phase] = (q, x[idx])
