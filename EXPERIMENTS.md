@@ -2,6 +2,8 @@
 
 **Updated 1 January 2027** · [Original plan](prompt.md) · [Pendulum addendum](SHIFT-pendulum-addendum.md) · [Manuscript](paper/experiments.tex) · [Reviewed archive](results/final/README.md)
 
+**Next experiments** · [Combined PATCH and CCIL-MS plan](docs/experiment_plan.md) starts with pendulum stabilization and differentiable planar pushing in parallel. It separates proposed studies, validation and independent confirmation. This tracker records completed runs and the wider backlog.
+
 **Latest reviews** · [Pendulum model and solver diagnostics](results/final/experiment-1/pendulum-ab/README.md) and [five-seed planar pushing comparison](results/final/experiment-1/pushing-shooting/README.md) are complete. The [pendulum data sweep](#1a-pendulum-recovery) remains open. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
 
 ## Progress at a glance
