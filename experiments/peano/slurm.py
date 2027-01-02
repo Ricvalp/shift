@@ -23,7 +23,12 @@ def _job_prefix(root, plan):
 def describe(plan, done=()):
     cfg = plan["config"]
     print(f"{cfg['study']} {cfg['profile']} · {plan['run_id'][:12]} · {cfg['wandb']} tracking")
-    print(cfg)
+    if "paths_lock" in cfg:
+        from .paths_lock import describe as describe_lock
+
+        describe_lock(cfg["paths_lock"])
+    else:
+        print(cfg)
     print(
         "stage             tasks   pending   array elements    CPU / RAM per element     GPU    after"
     )

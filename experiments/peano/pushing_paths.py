@@ -29,13 +29,18 @@ def graph(config):
     ):
         raise ValueError("Maneuvers require exact dynamics, standard geometry and valid B for H")
     ref = {"id": "reference", "stage": "reference", "depends": []}
+    pairs = list(product(lengths, PULSES))
+    if "locked_cells" in config:
+        pairs = [p for p in pairs if p in config["locked_cells"]]
+        if not pairs or len(pairs) != len(config["locked_cells"]):
+            raise ValueError("Invalid locked correction lengths or radii")
     inputs, teachers, policies = [], [], []
     for fit in seeds:
         base = pushing.base_id(fit)
         inputs.append(dict(stage="inputs", id=base, kind="base", seed=fit, depends=["reference"]))
         for method, name in (("base", "Base"), ("continued", "Continued BC")):
             policies.append(pushing._student(fit, "shared", 0, "standard", method, name, shards))
-        for i, b, radius, method in product(range(shards), lengths, PULSES, METHODS):
+        for i, (b, radius), method in product(range(shards), pairs, METHODS):
             teachers.append(
                 dict(
                     stage="teacher",
@@ -52,7 +57,10 @@ def graph(config):
             )
         cohorts = [(m, p) for m, p in METHODS.items()]
         cohorts.extend((bounds.POOLS[p][0], p) for p in bounds.MATCHED["constrained"])
-        for b, radius, (method, name) in product(lengths, PULSES, cohorts):
+        if "locked_cells" in config:
+            cohorts.extend(bounds.EQUAL.items())
+            cohorts.extend(("constrained", name) for name in bounds.COPIES.values())
+        for (b, radius), (method, name) in product(pairs, cohorts):
             policies.append(
                 pushing._student(fit, "exact", b, "standard", method, name, shards, pulse_mm=radius)
             )
@@ -83,6 +91,13 @@ def settings(config, cfg):
         or any(t < 0 or t + cfg["K"] + 8 > schedule["steps"] for t in schedule["phases"].values())
     ):
         raise ValueError("Incomplete expert windows or invalid handoff times")
+    if "locked_cells" in config:
+        cfg = dict(
+            cfg,
+            development_offsets=cfg["offsets"],
+            offsets=list(pushing.CONFIRM_OFFSETS),
+            offsets_y=list(pushing.CONFIRM_Y),
+        )
     return dict(
         cfg,
         **schedule,
@@ -93,6 +108,14 @@ def settings(config, cfg):
         pulses_mm=config["pulses_mm"],
         bounded_max_steps=config["bounded_max_steps"],
     )
+
+
+def development_grid(cfg):
+    """Keep deployment and learned weights fixed for the secondary grid."""
+    development = dict(cfg)
+    development["offsets"] = development.pop("development_offsets")
+    del development["offsets_y"]
+    return development
 
 
 def reference(root, config, task):

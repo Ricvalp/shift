@@ -38,6 +38,10 @@ def _unique(values, what):
 
 
 def configuration(a):
+    if a.paths_lock is not None:
+        from . import paths_confirmation
+
+        return paths_confirmation.configuration(a)
     confirm = a.confirm
     if a.wandb_per_dataset and (a.study != "pendulum" or a.wandb == "disabled"):
         raise ValueError("--wandb-per-dataset requires pendulum with offline or online tracking")
@@ -135,6 +139,10 @@ def configuration(a):
 
 
 def graph(config):
+    if "paths_lock" in config:
+        from . import paths_confirmation
+
+        return paths_confirmation.graph(config)
     if "refit_from" in config:
         from . import pushing_refit
 

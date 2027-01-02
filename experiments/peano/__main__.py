@@ -37,6 +37,12 @@ def parser():
         )
         followup = p.add_mutually_exclusive_group()
         followup.add_argument(
+            "--paths-lock",
+            type=Path,
+            metavar="JSON",
+            help="Confirm all five exact pushing outcomes from a frozen paths_lock selection",
+        )
+        followup.add_argument(
             "--retry-from",
             type=Path,
             metavar="RUN",

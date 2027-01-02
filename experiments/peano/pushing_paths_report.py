@@ -121,10 +121,11 @@ def _contrasts(rows, config, seed, scores):
             _compare(rows, key, *scores[b, radius, left], scores[b, radius, right])
 
 
-def _one_seed(root, cfg, config, stages, seed, gate, tables, writer):
+def verified_policies(root, cfg, config, stages, seed, gate, tables, grids, pairs):
+    """Audit the training cohort once and rescore each evaluation of that same fit."""
     base = root / pushing.base_id(seed)
-    groups = read_json(base / "handoffs.json")
-    check_groups(groups, cfg)
+    for groups, grid_cfg in grids.values():
+        check_groups(groups, grid_cfg)
     with (
         np.load(base / "data.npz", allow_pickle=False) as data,
         np.load(root / "reference" / "data.npz", allow_pickle=False) as reference,
@@ -132,7 +133,8 @@ def _one_seed(root, cfg, config, stages, seed, gate, tables, writer):
         if any(not np.array_equal(data[k], reference[k]) for k in ("x", "goal", "u")):
             raise ValueError(f"Different pushing demonstration for fit {seed}")
         if gate is not None:
-            _check_prefixes(groups, reference, cfg)
+            for groups, grid_cfg in grids.values():
+                _check_prefixes(groups, reference, grid_cfg)
         expert, goal, commands = data["x"][0], data["goal"], data["u"][:1]
     pulses = config["pulses_mm"]
     banks = {r: read_json(base / bounds.bank_name(r)) for r in pulses}
@@ -146,8 +148,7 @@ def _one_seed(root, cfg, config, stages, seed, gate, tables, writer):
         for task in stages[stage]:
             if task["seed"] == seed:
                 tasks[stage, task["B"], task.get("pulse_mm")].append(task)
-    results = {}
-    for b, radius in [(0, None), *product(config["horizons"], pulses)]:
+    for b, radius in [(0, None), *pairs]:
         audits, labels = {}, {}
         if radius is not None:
             audits, labels = bounded._teachers(
@@ -157,27 +158,43 @@ def _one_seed(root, cfg, config, stages, seed, gate, tables, writer):
             folder, name = root / task["id"], task["policy"]
             ids, fallback = report._cohort(folder, task, audits)
             if radius is not None:
-                bounded._check_rows(folder, ids, labels[task["method"]])
-            scores = report._scores(
-                folder, name, groups, expert, goal, len(ids), fallback, pulse_mm=radius
-            )
-            if gate is not None:
-                _merge_passage(scores, pushing_paths.passage_scores(folder, groups, gate))
-            results[b, radius, name] = (name, scores, fallback)
-            key = dict(seed=seed, B=b, pulse_mm=radius, policy=name, fallback=fallback)
-            _trials(writer, groups, scores, key)
-            for split, values in scores.items():
-                tables["seeds"].append(
-                    dict(
-                        **key,
-                        kind=task["kind"],
-                        geometry=task["geometry"],
-                        labels=len(ids),
-                        split=split,
-                        trials=len(values["success"]),
-                        **{k: float(np.mean(v)) for k, v in values.items()},
-                    )
+                expected = pushing_jobs.clean_targets(
+                    name, labels[task["method"]], cfg, expert, commands[0]
                 )
+                bounded._check_rows(folder, ids, expected)
+            for subdir, (groups, _) in grids.items():
+                path = folder / subdir
+                scores = report._scores(
+                    path, name, groups, expert, goal, len(ids), fallback, pulse_mm=radius
+                )
+                if gate is not None:
+                    _merge_passage(scores, pushing_paths.passage_scores(path, groups, gate))
+                yield task, subdir, scores, len(ids), fallback
+
+
+def _one_seed(root, cfg, config, stages, seed, gate, tables, writer):
+    groups = read_json(root / pushing.base_id(seed) / "handoffs.json")
+    pairs = product(config["horizons"], config["pulses_mm"])
+    results = {}
+    for task, _, scores, count, fallback in verified_policies(
+        root, cfg, config, stages, seed, gate, tables, {"": (groups, cfg)}, pairs
+    ):
+        b, radius, name = task["B"], task.get("pulse_mm"), task["policy"]
+        results[b, radius, name] = (name, scores, fallback)
+        key = dict(seed=seed, B=b, pulse_mm=radius, policy=name, fallback=fallback)
+        _trials(writer, groups, scores, key)
+        for split, values in scores.items():
+            tables["seeds"].append(
+                dict(
+                    **key,
+                    kind=task["kind"],
+                    geometry=task["geometry"],
+                    labels=count,
+                    split=split,
+                    trials=len(values["success"]),
+                    **{k: float(np.mean(v)) for k, v in values.items()},
+                )
+            )
     _contrasts(tables["paired"], config, seed, results)
 
 

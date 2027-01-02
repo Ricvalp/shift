@@ -3,14 +3,27 @@
 set -euo pipefail
 
 usage() {
-    echo 'Usage: bash hpc/peano/paths.sh plan|submit|status|verify pilot|pendulum|lengths|maneuvers' >&2
+    echo 'Usage: bash hpc/peano/paths.sh plan|submit|status|verify pilot|pendulum|lengths|maneuvers|confirmation' >&2
+    echo '       bash hpc/peano/paths.sh preview|lock confirmation' >&2
     exit 2
 }
 
 [[ $# == 2 ]] || usage
 verb=$1
 group=$2
-case "$verb" in plan|submit|status|verify) ;; *) usage ;; esac
+lock=plans/paths-confirmation.json
+case "$verb" in
+    plan|submit|status|verify) ;;
+    preview|lock)
+        [[ "$group" == confirmation ]] || usage
+        args=()
+        if [[ "$verb" == lock ]]; then
+            args=(--out "$lock")
+        fi
+        exec python -B -m experiments.peano.paths_lock "${args[@]}"
+        ;;
+    *) usage ;;
+esac
 : "${WANDB_PROJECT:=shift}"
 export WANDB_PROJECT
 
@@ -40,6 +53,14 @@ push_plan() {
 }
 
 case "$group" in
+    confirmation)
+        out=runs/peano/paths-confirmation
+        launch_or_inspect "$out" pushing --profile full --paths-lock "$lock" \
+            --cpu-workers 16 --gpu-workers 4 --max-parallel 8
+        if [[ "$verb" == verify ]]; then
+            cat "$out/report/report.md"
+        fi
+        ;;
     pendulum)
         for bank in 3322 3323 3324 3325 3326; do
             launch_or_inspect "runs/peano/pendulum-d$bank" pendulum --profile full \

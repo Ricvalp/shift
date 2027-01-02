@@ -348,6 +348,8 @@ def run(root: Path, config: dict, task: dict) -> None:
 
 
 def tracking_group(config):
+    if "lock_id" in config or "paths_lock" in config:
+        return f"peano-paths-confirm-{config['run_id'][:12]}"
     if "maneuver" in config:
         return f"peano-paths-{config['maneuver']}-h{config['prediction']}-{config['run_id'][:12]}"
     if "refit_from" in config:

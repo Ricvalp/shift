@@ -56,6 +56,8 @@ python -m experiments.peano status runs/peano/paths-pilot-passage-h32
 python -m experiments.peano resume runs/peano/paths-pilot-passage-h32
 ```
 
+After both full groups finish and verify, follow the [held-out pushing confirmation guide](peano_confirmation.md). Keep this checkout unchanged until then.
+
 ## Pushing design
 
 | Full group | Plan under `runs/peano/paths-full-` | Prediction H | Correction B | Demonstration and outcome |

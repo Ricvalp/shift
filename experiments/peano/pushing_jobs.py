@@ -62,13 +62,11 @@ def inputs(root, config, task, cfg, out, logger):
         for radius, bank in banks.items():
             _check_bank(bank, cfg)
             write_json(out / bounds.bank_name(radius), bank)
-        groups = students.handoffs(cfg, data, net, key)
-        check_groups(groups, cfg)
-        if "gate" in cfg:
-            from .pushing_paths import annotate_handoffs
+        _handoffs(cfg, data, net, key, out, "handoffs.json")
+        if "development_offsets" in cfg:
+            from .pushing_paths import development_grid
 
-            annotate_handoffs(groups, data, cfg)
-        write_json(out / "handoffs.json", groups)
+            _handoffs(development_grid(cfg), data, net, key, out, "handoffs-development.json")
         return
     wm = pushing.fit(cfg, data, kind, key, device, out, _curve(out, logger, "wm", wm=True))
     lengths = set(config["horizons"])
@@ -87,6 +85,16 @@ def inputs(root, config, task, cfg, out, logger):
         out,
         logger,
     )
+
+
+def _handoffs(cfg, data, net, key, out, filename):
+    groups = students.handoffs(cfg, data, net, key)
+    check_groups(groups, cfg)
+    if "gate" in cfg:
+        from .pushing_paths import annotate_handoffs
+
+        annotate_handoffs(groups, data, cfg)
+    write_json(out / filename, groups)
 
 
 def _check_bank(bank, cfg):
@@ -315,6 +323,21 @@ def _two_windows(cfg, data, rows, mode):
     return np.concatenate((x, next_x)), np.concatenate((u, shifted))
 
 
+def clean_targets(policy, labels, cfg, expert, commands):
+    """Keep accepted proposal IDs and multiplicity. Replace only the named training fields."""
+    if policy not in bounds.COPIES.values():
+        return labels
+    result = {}
+    for i, row in labels.items():
+        q = row["time"] + cfg["K"]
+        end = q + cfg["H"]
+        if q < 0 or end > len(commands):
+            raise ValueError(f"Incomplete demonstration window at {q}")
+        query = expert[q] if policy == bounds.COPIES["duplicate"] else row["query"]
+        result[i] = dict(row, query=query, actions=commands[q:end])
+    return result
+
+
 def _cohort(root, config, task, cfg, data, bank):
     """Construct the native cohort from just the journals used by this policy."""
     name = task["policy"]
@@ -333,6 +356,9 @@ def _cohort(root, config, task, cfg, data, bank):
                 for group in labels.values()
             ):
                 raise ValueError(f"Different teacher queries for proposal {i}")
+        if name in bounds.COPIES.values():
+            targets = clean_targets(name, labels[task["method"]], cfg, data["x"][0], data["u"][0])
+            rows = [targets[i] for i in ids]
         pairs = np.stack([r["query"] for r in rows]), np.stack([r["actions"] for r in rows])
         return pairs, ids
     labels = {"lift": {}, "direct": {}, "fixed": {}}
@@ -402,6 +428,45 @@ def student(root, config, task, cfg, out, logger):
         )
     if "refit_from" in config:
         pushing_refit.check_training(inputs, task, cfg, out)
+    examples = _evaluate(cfg, data, net, task, groups, out, ids, fallback, logger, "policy")
+    if "development_offsets" in cfg:
+        from .pushing_paths import development_grid
+
+        previous = development_grid(cfg)
+        secondary = read_json(base / "handoffs-development.json")
+        check_groups(secondary, previous)
+        _evaluate(
+            previous,
+            data,
+            net,
+            task,
+            secondary,
+            out / "development",
+            ids,
+            fallback,
+            logger,
+            "development",
+        )
+    # Identical prescribed handoff and draw, chosen before seeing any outcomes.
+    q, x = examples["contact"]
+    title = {"ReCHUNK": "PATCH", "Shooting": "CCIL-MS"}.get(name, name)
+    if "pulse_mm" in task:
+        title += f" · {task['pulse_mm']} mm/s"
+    if mode:
+        title += " · " + mode
+    if fallback:
+        title += " (BC)"
+    logger.movie(
+        "contact",
+        {"Expert": data["x"][0, q:], title: x},
+        goal=data["goal"],
+        dt=pushing.DT,
+        **({"gate": cfg["gate"]} if "gate" in cfg else {}),
+    )
+
+
+def _evaluate(cfg, data, net, task, groups, out, ids, fallback, logger, metric):
+    key, name, mode = task["seed"], task["policy"], task.get("supervision")
     rows, examples = students.evaluate(cfg, data, net, key, name, groups, out)
     fields = ("success", "final_success", "min_goal_error")
     if "gate" in cfg:
@@ -436,21 +501,6 @@ def student(root, config, task, cfg, out, logger):
     metrics["zero_success"] = float(
         np.mean([r["success"] for r in rows if r.get("dx") == r.get("dy") == 0])
     )
-    logger.metrics("policy", metrics)
+    logger.metrics(metric, metrics)
     write_csv(out / "policy.csv", [metrics])
-    # Identical prescribed handoff and draw, chosen before seeing any outcomes.
-    q, x = examples["contact"]
-    title = {"ReCHUNK": "PATCH", "Shooting": "CCIL-MS"}.get(name, name)
-    if "pulse_mm" in task:
-        title += f" · {task['pulse_mm']} mm/s"
-    if mode:
-        title += " · " + mode
-    if fallback:
-        title += " (BC)"
-    logger.movie(
-        "contact",
-        {"Expert": data["x"][0, q:], title: x},
-        goal=data["goal"],
-        dt=pushing.DT,
-        **({"gate": cfg["gate"]} if "gate" in cfg else {}),
-    )
+    return examples

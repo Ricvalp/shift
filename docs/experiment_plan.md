@@ -16,7 +16,7 @@ The pendulum tests whether broader correction coverage improves stabilization. P
 | 4 · Extend | [Narrow-passage reaching and PandaPickCube](#transfer) | New pushes with contact changes or clearance constraints | Does the result transfer to another maneuver or task? |
 | 5 · Model quality | Structured pendulum dynamics, then the remaining data sweep | Revisit public Push-T after physical validation | Can a learned teacher replace the exact teacher? |
 
-The [next Peano batch](peano_paths.md) runs independent pendulum confirmation alongside the pushing pilots. The arm needs no policy training. Keep geometry, supervision and dynamics fixed for the pushing length study.
+The independent pendulum replication and the pushing pilots are complete. The [full pushing sweeps](peano_paths.md) supply the development evidence for [held-out confirmation](peano_confirmation.md). The arm needs no policy training. Keep geometry, supervision and dynamics fixed for the pushing length study.
 
 ## What we already know
 
@@ -44,8 +44,10 @@ The pendulum policies use constrained PATCH and all accepted labels. Shooting wi
 
 ### 2. Confirm stabilization on independent data
 
-- [ ] Use **five fresh datasets**, each with eight training and two validation demonstrations, five initialization seeds per dataset and 100 fresh test resets per dataset. Regenerate 400 proposals per dataset with the original 64-step design. Pair resets and disturbance directions across methods. Keep the original dataset for development.
-- [ ] At expert step 350, apply radii \(0.5,1,1.5,2,2.5,3,4\) times \(\tau\), the dataset's frozen 95th percentile of scaled validation-to-training nearest-state distances. Give every policy 150 steps. **Success requires all final 100 pre-action states within 8° of upright.** Average equally over all seven radii. Report the full curve, including failures.
+The [replication](../results/PENDULUM_REPLICATION_REVIEW.md) is complete. Constrained PATCH gained 4.57 percentage points over CCIL-MS on late chunk stabilization across the five new datasets. CCIL-MS led on the intersection of accepted starts.
+
+- [x] Use **five fresh datasets**, each with eight training and two validation demonstrations, five initialization seeds per dataset and 100 fresh test resets per dataset. Regenerate 400 proposals per dataset with the original 64-step design. Pair resets and disturbance directions across methods. Keep the original dataset for development.
+- [x] At expert step 350, apply radii \(0.5,1,1.5,2,2.5,3,4\) times \(\tau\), the dataset's frozen 95th percentile of scaled validation-to-training nearest-state distances. Give every policy 150 steps. **Success requires all final 100 pre-action states within 8° of upright.** Average equally over all seven radii. Report the full curve, including failures.
 - [ ] Keep clean and zero-offset controls. Replicate the original steps 100 and 350 with four radii and the step-500 deadline separately. For a direct phase comparison, give both branches 300 steps from handoff and include the expert. This separates initial phase from remaining time.
 
 The observed late \(2\tau\) chunk result was 63.4% versus 50.6%. It was identified after inspecting the [original evaluations](../runs/pendulum-students-full/eval/). Show the full angle–angular velocity recovery map and mark which regions each method covered during training.
@@ -89,14 +91,16 @@ The [constrained pushing study](../results/PUSHING_CONSTRAINED_REVIEW.md), [teac
 | 1 · Complete | Train from the initial disturbed state and the corrected state four actions later | Compared PATCH, CCIL-MS, Direct and Fixed with their own initial-window controls at equal training budgets |
 | 2 · Complete | Enforce velocity bounds inside PATCH. Vary assisted pulse radius over 0.025, 0.05, 0.08 m/s | Compared ordinary PATCH, constrained PATCH and CCIL-MS at every radius with identical proposals |
 | 2a · Complete | Restore the missing starts at a fixed 512-step limit | Compared with CCIL-MS on identical training starts, original constrained PATCH, ordinary PATCH and continued BC |
-| 3 · Ready | Compare B=8,12,16 with H=16 and B=16,24,32 with H=32 at K=4 | Share one base per H. Compare ordinary pose success at B=16 across H |
-| 4 · Ready | Test an S-shaped push, a contact switch, two successive rotations and a narrow passage | Train one policy family per demonstration. Score both ordinary success and safe passage on the original H=32 trajectories |
+| 3 · In progress | Compare B=8,12,16 with H=16 and B=16,24,32 with H=32 at K=4 | Share one base per H. Compare ordinary pose success at B=16 across H |
+| 4 · In progress | Test an S-shaped push, a contact switch, two successive rotations and a narrow passage | Train one policy family per demonstration. Score both ordinary success and safe passage on the original H=32 trajectories |
 
 The [second training window](peano_pushing.md#intermediate-supervision) used the teacher-predicted state at \(K\), the remaining \(B-K\) corrective commands and enough expert suffix to fill \(H\). Both controls and treatments required the extra four commands. For learned teachers, use simulator replay only for auditing. For the passage task, report collision-free final success separately from ordinary pose success.
 
 The [frozen replanning study](../results/final/experiment-1/pushing-horizons/README.md) is complete. [Stage 2](pushing_horizons.md) at \(K=B=8\) is implemented. No local result has been verified. It changes the prefix and handoff, so compare policies within that study. It can proceed independently.
 
 ### 3. Select once and confirm
+
+The [Peano confirmation launcher](peano_confirmation.md) implements the exact-dynamics comparison. The primary contrast for each of the five outcomes is constrained PATCH minus CCIL-MS, each using its own selected setting. Ordinary PATCH and Direct are also selected independently. At each winning setting compare all four teachers with matched training, coverage controls and clean-target controls. Keep the two original-motion scores together when interpreting the results.
 
 - [ ] Use the existing five seeds and 7×7 grid for development. Rank each method's designs by its own mean validation final success. Record all variants. Freeze one PATCH design, the best validation shooting configuration and the corresponding direct comparison before confirmation. Give both solvers the same opportunities to tune shared settings.
 - [ ] The primary comparison uses the selected PATCH and shooting policies under exact dynamics. Also compare shooting and direct at PATCH's horizon, training scheme and proposal distribution. Include ordinary PATCH and equal-update BC. This isolates what the new geometry contributes.

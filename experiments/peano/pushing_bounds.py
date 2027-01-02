@@ -12,6 +12,8 @@ MATCHED = {
     "constrained": ("Shared constrained PATCH", "CCIL-MS with constrained PATCH"),
 }
 EQUAL = {m: f"Equal {p}" for m, p in PRIMARY.items()}
+# Confirmation-only clean-target controls on the constrained teacher's support.
+COPIES = {"duplicate": "Duplicate expert", "copy": "Copied commands"}
 # Policy -> (source of training actions, teachers used for selection).
 POOLS = {p: (m, (m,)) for m, p in PRIMARY.items()}
 for method, (left, right) in MATCHED.items():
@@ -22,9 +24,12 @@ POOLS.update({p: (m, tuple(PRIMARY)) for m, p in EQUAL.items()})
 
 def select_ids(task, accepted):
     """Select by proposal identity only. Scalar outcomes never enter this function."""
-    method, required = (
-        ("direct", ("direct",)) if task["policy"] == "Direct" else POOLS[task["policy"]]
-    )
+    if task["policy"] in COPIES.values():
+        method, required = "constrained", ("constrained",)
+    elif task["policy"] == "Direct":
+        method, required = "direct", ("direct",)
+    else:
+        method, required = POOLS[task["policy"]]
     if task["method"] != method or set(required) != set(accepted):
         raise ValueError("Wrong constrained pushing pool")
     if task["policy"] in EQUAL.values():
