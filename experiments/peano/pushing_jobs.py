@@ -340,14 +340,20 @@ def _cohort(root, config, task, cfg, data, bank):
 def student(root, config, task, cfg, out, logger):
     """Fit from the common base, then close the loop without calls to the teacher."""
     key, name, device = task["seed"], task["policy"], config["device"]
-    base, data, bank = _load_base(root, key, cfg)
+    inputs = root / "prepare" if "refit_from" in config else root
+    base, data, bank = _load_base(inputs, key, cfg)
     groups = read_json(base / "handoffs.json")
     check_groups(groups, cfg)
     parent, net = students.load(cfg, base / "policy.pt", device)
     if parent["step"] != cfg["base_steps"]:
         raise ValueError("Incomplete base checkpoint")
 
-    pairs, ids = _cohort(root, config, task, cfg, data, bank)
+    if "refit_from" in config:
+        from . import pushing_refit
+
+        pairs, ids = pushing_refit.cohort(inputs, task, bank)
+    else:
+        pairs, ids = _cohort(root, config, task, cfg, data, bank)
     fallback = name not in ("Base", "Continued BC") and pairs is None
     mode = task.get("supervision")
     cohort = {"policy": name, "ids": ids, "fallback": fallback}
@@ -384,6 +390,8 @@ def student(root, config, task, cfg, out, logger):
             parent,
             two_windows=bool(mode and pairs is not None),
         )
+    if "refit_from" in config:
+        pushing_refit.check_training(inputs, task, cfg, out)
     rows, examples = students.evaluate(cfg, data, net, key, name, groups, out)
     for row in rows:
         row.update(distinct_labels=len(ids), fallback=fallback)

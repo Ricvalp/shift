@@ -2,7 +2,7 @@
 
 **Updated 2 January 2027** · [Original plan](prompt.md) · [Pendulum addendum](SHIFT-pendulum-addendum.md) · [Manuscript](paper/experiments.tex) · [Reviewed archive](results/final/README.md)
 
-**Next experiments** · The [combined PATCH and CCIL-MS plan](docs/experiment_plan.md) prioritizes constrained planar pushing with broader disturbances before extending the pushing horizons. It separates proposed studies, validation and independent confirmation. This tracker records completed runs and the wider backlog.
+**Next experiments** · The [combined PATCH and CCIL-MS plan](docs/experiment_plan.md) prioritizes the [policy comparison after recovering the missing pushing labels](docs/peano.md#constrained-pushing-policy-refits) before extending the pushing horizons. It separates proposed studies, validation and independent confirmation. This tracker records completed runs and the wider backlog.
 
 **Latest reviews** · [Pendulum model and solver diagnostics](results/final/experiment-1/pendulum-ab/README.md), [five-seed planar pushing comparison](results/final/experiment-1/pushing-shooting/README.md) and [intermediate supervision](results/PUSHING_INTERMEDIATE_REVIEW.md) are complete. The [pendulum data sweep](#1a-pendulum-recovery) remains open. **Public Push-T remains on hold** after the two physical checks in [Experiment 2](#2-public-push-t).
 
@@ -15,7 +15,7 @@
 | [1A. Pendulum recovery](#1a-pendulum-recovery) | **Pilot complete, full 2/61** | 59 world-model conditions in the original sweep |
 | [1A. Learned-model diagnostics](#1a-learned-model-diagnostics) | **Full A and B1–B3 complete, archived** | One fit seed and eight training demonstrations |
 | [1A addendum. Torque limits](#1a-addendum-torque-limits) | **Three primary settings complete** | Four control settings, solver checks, full scaling and model mismatch |
-| [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Five fits, frozen replanning, metric and horizon comparison, and intermediate supervision complete** | [Constrained pushing](docs/peano_pushing.md#constrained-pushing) next. Separate [Stage 2](docs/pushing_horizons.md) with eight-command prefixes and retraining |
+| [1B. Differentiable planar pushing](#1b-differentiable-planar-pushing) | **Five fits, frozen replanning, metric and horizon comparison, intermediate supervision, constrained pushing and integration budget complete** | [Refit the changed policies](docs/peano.md#constrained-pushing-policy-refits). Separate [Stage 2](docs/pushing_horizons.md) with eight-command prefixes and retraining |
 | [1C.0. Pendulum BC diagnosis](#1c0-pendulum-bc-diagnosis) | **Complete** | Diagnostic reference for student training |
 | [1C and 1D. Pendulum policies](#1c-and-1d-pendulum-policies) | **Pilot and full complete** | Optional shorter correction, faster replanning and coverage controls |
 | [2. Public Push-T](#2-public-push-t) | **Pilot A and longer-model repeat complete** | Pilot B and full student study on hold |
@@ -209,7 +209,9 @@ The [two-stage protocol](docs/pushing_horizons.md) keeps H=16 and B=8. Both stag
 
 - [x] **[Metric and length development study](results/PUSHING_DEVELOPMENT_REVIEW.md).** Five paired fits, one demonstration, exact dynamics. Both B=8 and B=16 with standard, pose, rotation and replanning metrics for PATCH and Direct. Compare with CCIL-MS, Fixed, the frozen base and continued BC.
 - [x] **[Intermediate supervision](results/PUSHING_INTERMEDIATE_REVIEW.md).** At H=B=16 and K=4, moving half the corrective examples to the next replan reduced final success in every fit for PATCH, CCIL-MS, Direct and Fixed. Controls included pairwise shared starts for PATCH against CCIL-MS and Direct, copied commands, duplicate clean sources, frozen base and continued BC. [Protocol](docs/peano_pushing.md#intermediate-supervision)
-- [ ] **[Constrained pushing](docs/peano_pushing.md#constrained-pushing).** Next on Peano with `pushing --constrained`. Compare ordinary PATCH, constrained PATCH and CCIL-MS on identical proposals at each assisted pulse radius. Retain the initial training window, standard geometry, exact dynamics, H=B=16, K=4 and the same development grid. Use autonomous final success as the primary outcome. [Pilot and full commands](docs/peano.md#constrained-pushing)
+- [x] **[Constrained pushing](results/PUSHING_CONSTRAINED_REVIEW.md).** Compared ordinary PATCH, constrained PATCH and CCIL-MS using identical training proposals across methods at 25, 50 and 80 mm/s. Standard geometry, exact dynamics, H=B=16, K=4. The original autonomous scores use a bounded step limit of 128. [Protocol](docs/peano_pushing.md#constrained-pushing)
+- [x] **[Integration budget](results/PUSHING_CONSTRAINED_RETRY_REVIEW.md).** Raising the limit to 512 recovered all 47 missing labels. Both constrained PATCH and CCIL-MS now cover every proposed start. The four-step teacher comparison and solver costs are recorded separately from policy success.
+- [ ] **[Constrained PATCH policy refits](docs/peano.md#constrained-pushing-policy-refits).** Refit 11 affected students and reuse the other four. Compare controlled final success across all five fits at each radius against full-bank CCIL-MS, the 128-step policies, ordinary PATCH and continued BC.
 
 ## 1C.0. Pendulum BC diagnosis
 

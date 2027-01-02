@@ -11,7 +11,7 @@ The pendulum tests whether broader correction coverage improves stabilization. P
 | Priority | Pendulum and theory | Differentiable planar pushing | Decision |
 |---|---|---|---|
 | 1 · Start together | [Coverage and stabilization](#pendulum) using the original label protocol | [Metric and horizon comparison](#pushing) with exact dynamics | Which effects survive in autonomous policies? |
-| 2 · Explain the result | Extend recovery to 128 actions. Add shooting to the [two-link arm](#arm) | Replanning supervision complete. Test [bounded corrections](peano_pushing.md#constrained-pushing) with broader disturbances next | Which change accounts for the difference? |
+| 2 · Explain the result | Extend recovery to 128 actions. Add shooting to the [two-link arm](#arm) | Refit [constrained PATCH policies](peano.md#constrained-pushing-policy-refits) with complete training coverage | Which change accounts for the difference? |
 | 3 · Confirm | Repeat on fresh demonstrations and resets | Freeze one configuration. Test fresh fits and handoffs, then both learned models | Report paired policy success with uncertainty, including reversals |
 | 4 · Extend | [Narrow-passage reaching and PandaPickCube](#transfer) | New pushes with contact changes or clearance constraints | Does the result transfer to another maneuver or task? |
 | 5 · Model quality | Structured pendulum dynamics, then the remaining data sweep | Revisit public Push-T after physical validation | Can a learned teacher replace the exact teacher? |
@@ -82,12 +82,13 @@ Each variant starts from Standard. Change only the rollout objective, with consi
 
 **Completed.** The [intermediate supervision study](../results/PUSHING_INTERMEDIATE_REVIEW.md) found lower final success for every teacher in every paired fit when half the corrective examples moved to the next replan. Keep the initial disturbed state as the training input.
 
-**Next on Peano.** Run [constrained pushing](peano_pushing.md#constrained-pushing) with `pushing --constrained` before extending the horizons. Hold standard geometry, exact dynamics, H=B=16, K=4 and the evaluation grid fixed. Change the radius of assisted training disturbances and pair the proposals across solvers within each radius. Report final policy success alongside label coverage and bound activity. [Pilot and full commands](peano.md#constrained-pushing)
+The [constrained pushing study](../results/PUSHING_CONSTRAINED_REVIEW.md) and [teacher budget check](../results/PUSHING_CONSTRAINED_RETRY_REVIEW.md) are complete. **Next on Peano**, [refit the affected policies](peano.md#constrained-pushing-policy-refits) with the recovered labels. Hold standard geometry, exact dynamics, H=B=16, K=4 and the evaluation grid fixed. Compare final policy success with full-bank CCIL-MS across every fit and radius.
 
 | Order | Intervention | Paired control |
 |---|---|---|
 | 1 · Complete | Train from the initial disturbed state and the corrected state four actions later | Compared PATCH, CCIL-MS, Direct and Fixed with their own initial-window controls at equal training budgets |
-| 2 · Next | Enforce velocity bounds inside PATCH. Vary assisted pulse radius over 0.025, 0.05, 0.08 m/s | Run ordinary PATCH, constrained PATCH and the existing box-constrained CCIL-MS solver at every radius with identical proposals |
+| 2 · Complete | Enforce velocity bounds inside PATCH. Vary assisted pulse radius over 0.025, 0.05, 0.08 m/s | Compared ordinary PATCH, constrained PATCH and CCIL-MS at every radius with identical proposals |
+| 2a · Next | Restore the missing starts at a fixed 512-step limit | Compare with CCIL-MS on identical training starts, original constrained PATCH, ordinary PATCH and continued BC |
 | 3 | Add \(H=16,B=12\). Then test \(H=32,B=24\), always \(K=4\) | Include \(H=32,B=16\) with the same new base to separate prediction length from correction length |
 | 4 | Test an S-shaped push, a contact switch, two successive rotations and a narrow passage | Retain the original maneuver. Use a separate single-demo policy per maneuver and report each result |
 

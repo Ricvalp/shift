@@ -39,6 +39,10 @@ def _unique(values, what):
 
 def configuration(a):
     confirm = a.confirm
+    if a.refit_from is not None:
+        from . import pushing_refit
+
+        return pushing_refit.configuration(a)
     if a.retry_from is not None:
         from . import pushing_retry
 
@@ -102,6 +106,10 @@ def configuration(a):
 
 
 def graph(config):
+    if "refit_from" in config:
+        from . import pushing_refit
+
+        return pushing_refit.graph(config)
     if "retry_from" in config:
         from . import pushing_retry
 

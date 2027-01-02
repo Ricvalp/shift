@@ -35,11 +35,18 @@ def parser():
             action="store_true",
             help="Pushing: compare constrained PATCH, PATCH and CCIL-MS at three training radii",
         )
-        p.add_argument(
+        followup = p.add_mutually_exclusive_group()
+        followup.add_argument(
             "--retry-from",
             type=Path,
             metavar="RUN",
             help="Retry capped corrections from full constrained pushing at 512 and 2048 steps",
+        )
+        followup.add_argument(
+            "--refit-from",
+            type=Path,
+            metavar="RETRY_RUN",
+            help="Refit only constrained PATCH policies with newly accepted 512-step labels",
         )
         p.add_argument(
             "--intermediate",

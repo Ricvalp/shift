@@ -307,6 +307,14 @@ def run(root: Path, config: dict, task: dict) -> None:
         "group": group,
         "confirm": config.get("confirm", False),
     }
+    if "refit_from" in config:
+        info.update(
+            run_name=f"constrained-patch-512-s{task['seed']}-r{task['pulse_mm']:03d}",
+            parent_run_id=config["parent_run_id"],
+            retry_run_id=config["retry_run_id"],
+            bounded_max_steps=config["bounded_max_steps"],
+            added_ids=task["added"],
+        )
     record = out / "condition.json"
     if record.exists() and read_json(record) != info:
         raise ValueError(f"Changed pushing task at {out}")
@@ -328,6 +336,8 @@ def run(root: Path, config: dict, task: dict) -> None:
 
 
 def tracking_group(config):
+    if "refit_from" in config:
+        return f"peano-pushing-refit-{config['run_id'][:12]}"
     suffix = "-intermediate" if config.get("intermediate") else ""
     if "pulses_mm" in config:
         suffix = "-constrained"

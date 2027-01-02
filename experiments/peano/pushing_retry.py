@@ -20,9 +20,9 @@ def check_output(source, out):
         raise ValueError("Choose a new output directory separate from the source run")
 
 
-def configuration(args):
+def check_followup(args, flag):
     if args.study != "pushing" or args.profile != "full":
-        raise ValueError("--retry-from requires pushing --profile full")
+        raise ValueError(f"{flag} requires pushing --profile full")
     if any(
         (
             args.confirm,
@@ -36,7 +36,13 @@ def configuration(args):
             args.data_seed is not None,
         )
     ):
-        raise ValueError("Retries inherit all scientific settings and cases from the source run")
+        raise ValueError(
+            f"{flag} must inherit all scientific settings and cases from the source run"
+        )
+
+
+def configuration(args):
+    check_followup(args, "--retry-from")
     source = args.retry_from.resolve()
     if args.action == "submit":
         check_output(source, args.out)

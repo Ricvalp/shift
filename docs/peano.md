@@ -241,6 +241,42 @@ run=runs/peano/pushing-constrained-retry
 
 Check `report/summary.csv` for newly accepted labels, coverage over the full bank and solver costs at each radius. Inspect `report/seeds.csv` and `report/attempts.csv` for individual fits and proposals. In the W&B group beginning with `peano-pushing-retry-`, see `budget/` for the same comparisons and `motion/` for one predetermined example per radius. Local replays are in `report/motion.html`. Review the gain before deciding whether to retrain any affected policies.
 
+## Constrained pushing policy refits
+
+The [budget study](#constrained-pushing-step-budget) recovered every missing label at 512 bounded integration steps. This experiment tests whether training on those labels improves **autonomous final success**. Use the same Peano checkout, environment and GPU partition as the original constrained study. Both completed source directories must remain in place. The command reads the original run path from the retry manifest.
+
+On the Peano login node, submit once.
+
+```bash
+(
+  set -e
+  cd ~/shift
+  git pull --ff-only --no-recurse-submodules origin master
+  module load slurm/slurm/25.05
+  source .venv/bin/activate
+  export WANDB_PROJECT=shift
+
+  python -m experiments.peano submit pushing \
+    --profile full \
+    --refit-from runs/peano/pushing-constrained-retry \
+    --out runs/peano/pushing-constrained-refit \
+    --gpu-workers 4 --max-parallel 3 \
+    --wandb online
+)
+```
+
+For a read-only preview replace `submit` with `plan` and omit the `--out` line. The expected stages are CPU preparation, 11 student tasks packed onto three H200s (4 + 4 + 3), then one CPU report. The launcher checks both source runs before fitting. The four unchanged policies and all controls keep their original scores and checkpoints. Only the new run writes output. For interruptions, [resume](#3-monitor-verify-and-resume) the refit directory.
+
+After the last job finishes, verify the run on Peano.
+
+```bash
+cd ~/shift
+run=runs/peano/pushing-constrained-refit
+.venv/bin/python -m experiments.peano status "$run" --verify && cat "$run/report/report.md"
+```
+
+Read the [paired comparison protocol](peano_pushing.md#policy-refits-at-512-steps). In the W&B group beginning with `peano-pushing-refit-`, open the report run for `summary/`, `deltas/` and `motion/`. Each new student also logs `post/`, `policy/` and `motion/contact`. The report directory contains the same comparisons and `motion.html`. Use `provenance.csv` to distinguish reused policies from new ones.
+
 ## 5. Confirm separately
 
 Freeze the analysis before looking at new confirmation outcomes. For pendulum, submit the [five independent banks](peano_pendulum.md) and use the documented `pendulum_combine` command. The primary evidence is the paired difference across banks. The development bank stays out.
