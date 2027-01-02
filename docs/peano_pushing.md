@@ -9,12 +9,38 @@ Use the checkout at `~/shift`. Each study starts from its tracked source. Experi
 | Study | Scientific question | Execution |
 |---|---|---|
 | `pushing` | Which rollout geometry and correction length improve final FM policy success? | Four-action prefixes, replan every four, exact dynamics by default. Compare corrections of 8 and 16 actions. |
+| `pushing --intermediate` | Does teaching the next replan improve final success? | Compare two training windows with repeating the initial window. Standard geometry, K=4, B=16 and exact dynamics by default. |
 | `k8` | What happens when training and deployment use eight actions before replanning? | Eight-action prefixes and corrections, standard geometry, exact dynamics and two learned models. |
 | `pushing --confirm` | Does the frozen choice retain its advantage on fresh fits and handoffs? | Full profile, one explicit geometry and one horizon, independent initialization seeds, all three dynamics by default. |
 
-All three predict 16 commands. In the full profile a seed owns one FM base trained for 5,000 updates on one demonstration. Its students start from the same raw and averaged weights, use a fresh optimizer, and train for 2,500 updates. Each augmented batch contains 64 clean examples and 64 examples from the given teacher. Continued BC draws all 128 from clean data. Each learned model sees the reference plus 127 exploratory trajectories and 32 separate validation trajectories. The pilot uses 1,500 base updates, 750 student updates, 24 proposals and 81 controlled trials. Use the pilot to check the pipeline.
+All studies predict 16 commands. In the full profile a seed owns one FM base trained for 5,000 updates on one demonstration. Its students start from the same raw and averaged weights, use a fresh optimizer, and train for 2,500 updates. Each augmented batch contains 64 clean examples and 64 examples from the given teacher. Continued BC draws all 128 from clean data. Each learned model sees the reference plus 127 exploratory trajectories and 32 separate validation trajectories. The pilot uses 1,500 base updates, 750 student updates, 24 proposals and 81 controlled trials. Use the pilot to check the pipeline.
 
 The [local K=8 protocol](pushing_horizons.md) compared against archived CPU inputs from K=4. Peano trains from scratch on CUDA. Compare K=8 methods **within that study**. Hardware, a later handoff, changed training inputs and changed replan frequency can all affect comparisons with a previous CPU run.
+
+## Intermediate supervision
+
+The five-seed development run gave similar autonomous final success for standard PATCH and CCIL-MS at B=16. PATCH gave better average full-state recovery at step four on jointly accepted starts. Test whether giving the policy a target at that point helps it finish the task.
+
+**Primary comparison.** Compare PATCH and CCIL-MS with intermediate supervision on final controlled success using all accepted starts, the same number of proposals and the original five development seeds. Hold the metric, maneuver, prediction and execution lengths, disturbance distribution and evaluation grid fixed. Inspect both methods' gains over their respective repeat controls. Use the fresh confirmation grid only after choosing the protocol.
+
+Let `q = t + 4` be the end of the learner prefix. Every accepted correction gives a first example at the disturbed state at q. In the second example the policy gets either that same state and target again or the state reached by applying the first four **corrected** commands with the teacher. With B=H=16 the latter target contains the remaining 12 corrected commands followed by the four demonstrated commands at `[q+16:q+20]`. Thus both targets have 16 commands. Deployment always replans after four.
+
+| Full post-training batch | Demonstration | First window at q | Second window at q+4 |
+|---|---:|---:|---:|
+| Continued BC | 128 | 0 | 0 |
+| Repeat | 64 | 64 | 0 |
+| Intermediate | 64 | 32 | 32 |
+
+Within a teacher and training pool, both arms draw the same proposal IDs with replacement in the same order. Only the last 32 augmented positions change. They use the same initialization, clean draws, flow times, noise and optimizer budget. Each teacher is run once on 192 proposals per seed. The two arms share accepted IDs and use the same suffix check through q+20. The check compares the teacher's continuation from its numerical endpoint with the continuation from its target, at tolerance 0.001 in scaled state distance. A failure is recorded as `extended_suffix` in the teacher journal and excludes that source from both arms. Compare against the repeat arm of this run because the previous study did not require the extra suffix. Physical replay has no role in selecting labels. With learned dynamics the query at q+4 also comes from the teacher.
+
+Each seed has 20 evaluated policies. The frozen base, continued BC, duplication of clean sources and copied expert commands at disturbed states each run once. Both training schemes apply to PATCH, CCIL-MS, Direct and Fixed on all accepted starts. They also apply to both sides of the PATCH/CCIL-MS and PATCH/Direct intersections. Shared starts align the initial queries. The teachers can reach different states four commands later.
+
+Use the [pilot and full commands](peano.md#intermediate-supervision). The report verifies both blocks of `windows.npz` against the teacher journals and the expert timeline before aggregating. The label count is the number of unique proposals. The training window count is twice that number for a nonempty two-window policy.
+
+- In `report/summary.csv` and `report/deltas.csv`, filter on `split=controlled` and `supervision=intermediate` for the primary comparison. The raw names are `ReCHUNK` and `Shooting`. The two clean controls, copied and duplication rows use `single`.
+- `report/effects.csv` gives the change in percentage points when switching from repeat to intermediate. The interaction subtracts the CCIL-MS gain from the PATCH gain within each fit. A positive interaction means PATCH benefited more. Compare the actual final rates separately. The `matched` rows use the pairwise intersection. `effects_by_seed.csv` stores differences as fractions. The report excludes BC fallbacks and gives their operational scores in the CSVs.
+- Check `report/eligibility.csv` for the extra suffix rejections and the final number of accepted proposals per teacher and fit.
+- In the W&B group beginning with `peano-pushing-intermediate-`, open the report run for `summary/`, `deltas/` and `effects/`. The paired video and `report/motion.html` show the first fit, contact phase, zero x offset, largest positive y offset and first draw. Student runs also log individual contact replays.
 
 ## Methods and pairing
 
@@ -29,7 +55,7 @@ Development crosses PATCH and direct optimization with each geometry below. All 
 
 CCIL-MS uses our bounded shooting implementation with the expert start, a zero start and up to six random starts. Fixed-metric transport uses the action metric. Neither depends on the selected rollout weights, so each runs once per horizon, dynamics condition and fit seed. The two clean controls, frozen base and continued BC, run once per seed across all horizons and dynamics.
 
-At each seed and dynamics setting, K=8 and confirmation add duplicate-source, copied-command and two pairs of shared-proposal controls. One pair compares PATCH with shooting and one compares PATCH with direct. Each pair uses its own exact intersection of accepted IDs. A zero-size training pool falls back to continued BC and is marked in the metadata. Treat such comparisons as unavailable for label quality.
+At each seed and dynamics setting, the intermediate, K=8 and confirmation studies add duplicate-source, copied-command and two pairs of shared-proposal controls. One pair compares PATCH with shooting and one compares PATCH with direct. Each pair uses its own exact intersection of accepted IDs. A zero-size training pool falls back to continued BC and is marked in the metadata. Treat such comparisons as unavailable for label quality.
 
 ### Full profile workload per seed
 
@@ -38,6 +64,7 @@ These counts are tasks. Slurm bundles multiple tasks per allocation. Values assu
 | Study | Base and model fits | CPU teacher shards | Evaluated policies including shared controls |
 |---|---:|---:|---:|
 | Development, four metrics and two horizons | 1 | 80 | 22 |
+| Intermediate supervision, one horizon and exact dynamics | 1 | 16 | 20 |
 | K=8 | 3 | 48 | 32 |
 | Confirmation, standard metric only | 3 | 48 | 32 |
 | Confirmation, selected alternative plus standard | 3 | 72 | 38 |
@@ -51,7 +78,7 @@ Final success requires **both** T translation error ≤2 cm and wrapped angular 
 
 1. Use seeds 3321–3325 and the original grid for development. Rank designs within each method by mean final success. Record all tried settings, including failures.
 2. Freeze the selected geometry and correction length before using `--confirm`. The confirmation seeds default to 4321–4325. If you changed development seeds, keep the two lists disjoint. The launcher automatically rejects the original 3321–3325 range during confirmation. The x offsets are 0, ±0.015, ±0.045 and ±0.075 m/s. The y offsets are −0.075, −0.050, −0.015, 0.005, 0.015, 0.045 and 0.075 m/s. Both axes have zero mean. All 49 requested offset pairs are new. Velocity clipping still applies. The zero control is a separate split with 24 trials. The reference and goal stay fixed.
-3. Use `--shooting-horizon` to specify the independently selected CCIL-MS horizon. If it differs, the scheduler adds the three extra policies per fit shown above. The primary comparison uses each method's selected horizon. A second comparison at PATCH's horizon isolates the solver change. The same-horizon comparison always includes direct optimization. A selected alternative geometry also includes standard PATCH and standard direct. The paired CSV records the extra baseline as `Shooting B=...` and the same-horizon baseline as `Shooting`. An advantage on a single reference establishes local recovery evidence.
+3. Use `--shooting-horizon` to specify the independently selected CCIL-MS horizon. If it differs, the scheduler adds three extra policies per fit, or six with intermediate supervision. The primary comparison uses each method's selected horizon. A second comparison at PATCH's horizon isolates the solver change. The same-horizon comparison always includes direct optimization. A selected alternative geometry also includes standard PATCH and standard direct. The paired CSV records the extra baseline as `Shooting B=...` and the same-horizon baseline as `Shooting`. An advantage on a single reference establishes local recovery evidence.
 
 The summary tables use available fits only. Paired contrasts exclude any seed with a BC fallback on either side. Use the `excluded_seeds` column to review missing fits and the `operational_*` columns to inspect results with fallback. A claim of general superiority would require independent references.
 

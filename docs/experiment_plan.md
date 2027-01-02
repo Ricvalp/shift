@@ -1,10 +1,10 @@
 # PATCH versus CCIL-MS · Next experiments
 
-Proposed sequence, 1 January 2027 · [Experiment tracker](../EXPERIMENTS.md) · [Reviewed results](../results/final/README.md)
+Proposed sequence, 1 January 2027 · Pushing update, 2 January 2027 · [Experiment tracker](../EXPERIMENTS.md) · [Reviewed results](../results/final/README.md)
 
 **Primary question.** When we give both methods the same demonstrations, correction attempts and policy training budget, which produces a policy that succeeds more often on its own?
 
-Start with two parallel studies. The pendulum tests whether broader correction coverage improves stabilization. Planar pushing tests whether preserving task-relevant motion improves the final pose. Both have working baselines. The [Peano launcher](peano.md) implements the initial studies, independent confirmation and the K=8 comparison. It regenerates the data and teacher decisions on the cluster. Later extensions are listed separately below. Unchecked items remain to be run or reviewed.
+The pendulum tests whether broader correction coverage improves stabilization. Planar pushing tests whether preserving task-relevant motion improves the final pose. The [Peano launcher](peano.md) implements the initial studies, intermediate supervision, independent confirmation and the K=8 comparison. It regenerates the data and teacher decisions on the cluster. Later extensions are listed separately below. Unchecked items remain to be run or reviewed.
 
 ## Execution order
 
@@ -65,9 +65,9 @@ The observed late \(2\tau\) chunk result was 63.4% versus 50.6%. It was identifi
 
 ### 1. First comparison with exact dynamics
 
-- [ ] Keep one demonstration, prediction length \(H=16\), execution interval \(K=4\), and compare correction lengths \(B=8,16\). Use the same 96 natural and 96 assisted proposals per fit across teachers and horizons. Train the FM base for 5,000 updates and continue for 2,500 updates with the original 50/50 batch split.
-- [ ] Cross both horizons with the four geometries below. Apply every geometry to **both PATCH and direct optimization**. At each horizon include CCIL-MS and fixed action-only transport. Share the frozen base and continued BC. This gives ten corrective training conditions per horizon, plus the shared controls. Keep copied and duplicated examples for the selected comparison.
-- [ ] Start with one development seed. Check that the standard eight-command case reproduces the saved labels and scores, that the 16-command case works with an empty expert suffix, and that weighted derivatives agree with finite differences. Then complete all five development seeds. The first comparison totals 100 corrective policy fits before reuse, plus controls.
+- [x] Keep one demonstration, prediction length \(H=16\), execution interval \(K=4\), and compare correction lengths \(B=8,16\). Use the same 96 natural and 96 assisted proposals per fit across teachers and horizons. Train the FM base for 5,000 updates and continue for 2,500 updates with the original 50/50 batch split.
+- [x] Cross both horizons with the four geometries below. Apply every geometry to **both PATCH and direct optimization**. At each horizon include CCIL-MS and fixed action-only transport. Share the frozen base and continued BC. This gives ten corrective training conditions per horizon, plus the shared controls. Keep copied and duplicated examples for the selected comparison.
+- [x] Complete the single-seed check and the [five-seed development comparison](../results/PUSHING_DEVELOPMENT_REVIEW.md). Seed 3321 counts once. The CUDA comparison has its own regenerated inputs. Keep the earlier workstation scores separate.
 
 | Geometry | Proposed change to the [current rollout metric](pushing_model.md) |
 |---|---|
@@ -80,10 +80,12 @@ Each variant starts from Standard. Change only the rollout objective, with consi
 
 ### 2. Test the other mechanisms individually
 
+**Next on Peano.** Test [intermediate supervision](peano_pushing.md#intermediate-supervision) first. Both teachers reached their best development final success at B=16. Keep that length and standard geometry fixed while testing the training change. The larger prediction horizon and disturbance studies remain separate.
+
 | Order | Intervention | Paired control |
 |---|---|---|
-| 1 | Add \(H=16,B=12\). Then test \(H=32,B=24\), always \(K=4\) | Include \(H=32,B=16\) with the same new base to separate prediction length from correction length |
-| 2 | Train from the initial disturbed state and the corrected state four actions later | Apply to PATCH and shooting. Keep total updates fixed and compare with duplicating the initial window |
+| 1 | Train from the initial disturbed state and the corrected state four actions later | Apply to PATCH and shooting. Keep total updates fixed and compare with duplicating the initial window |
+| 2 | Add \(H=16,B=12\). Then test \(H=32,B=24\), always \(K=4\) | Include \(H=32,B=16\) with the same new base to separate prediction length from correction length |
 | 3 | Enforce velocity bounds inside PATCH. Vary assisted pulse radius over 0.025, 0.05, 0.08 m/s | Run ordinary PATCH, constrained PATCH and the existing box-constrained shooting solver at every radius with identical proposals |
 | 4 | Test an S-shaped push, a contact switch, two successive rotations and a narrow passage | Retain the original maneuver. Use a separate single-demo policy per maneuver and report each result |
 

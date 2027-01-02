@@ -205,6 +205,11 @@ The [two-stage protocol](docs/pushing_horizons.md) keeps H=16 and B=8. Both stag
 
 [Study protocol](docs/recovery.md) · [Simulator and WMs](docs/pushing_model.md) · [Teacher results](runs/pushing-full/summary.csv) · [Motion gallery](runs/pushing-full/motion.html) · [Corrections figure](paper/figures/pushing-corrections.pdf)
 
+### Peano · Planar pushing at K=4
+
+- [x] **[Metric and length development study](results/PUSHING_DEVELOPMENT_REVIEW.md).** Five paired fits, one demonstration, exact dynamics. Both B=8 and B=16 with standard, pose, rotation and replanning metrics for PATCH and Direct. Compare with CCIL-MS, Fixed, the frozen base and continued BC.
+- [ ] **[Intermediate supervision](docs/peano_pushing.md#intermediate-supervision).** Ready to submit. Hold H=B=16 and K=4 fixed. Compare repeating the first window with also supervising the next replan for PATCH, CCIL-MS, Direct and Fixed. Include pairwise shared starts for PATCH against CCIL-MS and Direct, copied commands, duplicate clean sources, frozen base and continued BC. Use controlled final success as the primary outcome. [Peano commands](docs/peano.md#intermediate-supervision)
+
 ## 1C.0. Pendulum BC diagnosis
 
 - [x] **Archived policy and refits.** Compare the expert controller, archived BC and clean single-action BC with 2, 4 and 8 nested demonstrations. Use checkpoints at 200, 800 and 3,200 updates from each fit, seeds 3321–3323. Nine fits, 27 checkpoint evaluations and the archive.

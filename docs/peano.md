@@ -109,6 +109,50 @@ python -m experiments.peano submit k8 --profile full \
   --out runs/peano/pushing-k8 --wandb online
 ```
 
+## Intermediate supervision
+
+The [next 1B comparison](peano_pushing.md#intermediate-supervision) keeps exact dynamics, standard geometry, H=B=16 and K=4. It generates both arms together in a fresh directory. Leave the existing development directory intact. The pilot has eight Slurm array elements, the five-seed run has 33. At most four elements from an array run at once with these commands.
+
+On the workstation, the focused user-run physics check is `.venv/bin/python -m pytest -q scientific_checks/test_pushing_geometry.py -k intermediate`.
+
+On Peano, update the checkout after prior jobs have finished and submit the pilot.
+
+```bash
+cd "$HOME/shift"
+git pull --ff-only --no-recurse-submodules origin master
+module load slurm/slurm/25.05
+source .venv/bin/activate
+export WANDB_PROJECT=shift
+
+python -m experiments.peano submit pushing --intermediate \
+  --profile pilot --max-parallel 4 --wandb online \
+  --out runs/peano/pushing-intermediate-pilot
+```
+
+After completion, check the pilot. Review the 20 controlled policy rows, the repeat and intermediate contrasts, training pool sizes, fallback flags and replay. The pilot uses 81 controlled trials and checks execution only.
+
+```bash
+pilot=runs/peano/pushing-intermediate-pilot
+python -m experiments.peano status "$pilot" --verify && cat "$pilot/report/report.md"
+```
+
+Submit the five paired fits with the same settings. The scheduler handles the dependencies and logs to the W&B project `shift`.
+
+```bash
+python -m experiments.peano submit pushing --intermediate \
+  --profile full --max-parallel 4 --wandb online \
+  --out runs/peano/pushing-intermediate
+```
+
+After completion, verify the run and review the paired policy results.
+
+```bash
+run=runs/peano/pushing-intermediate
+python -m experiments.peano status "$run" --verify && cat "$run/report/report.md"
+```
+
+Use the [resume procedure](#3-monitor-verify-and-resume) for interruptions. A completed run can still be checked with `status --verify` after a source update. To resume an older run, first restore its original checkout and package versions.
+
 ## 5. Confirm separately
 
 Freeze the analysis before looking at new confirmation outcomes. For pendulum, submit the [five independent banks](peano_pendulum.md) and use the documented `pendulum_combine` command. The primary evidence is the paired difference across banks. The development bank stays out.
@@ -120,7 +164,7 @@ python -m experiments.peano plan pushing --profile full --confirm \
   --geometries rotation --horizons 16 --shooting-horizon 8 --wandb online
 ```
 
-Confirmation uses five fresh fit seeds, 49 fresh offsets per phase, a separate zero control and three dynamics conditions. The [pushing guide](peano_pushing.md) describes the matched comparisons and independent baseline tuning. Additional interventions in the [research plan](experiment_plan.md), including 128-step pendulum recovery, longer pushing predictions, supervision at the next replan and constrained pushing, remain later studies.
+Confirmation uses five fresh fit seeds, 49 fresh offsets per phase, a separate zero control and three dynamics conditions. The [pushing guide](peano_pushing.md) describes the matched comparisons and independent baseline tuning. Additional interventions in the [research plan](experiment_plan.md), including 128-step pendulum recovery, longer pushing predictions and constrained pushing, remain later studies.
 
 ## Resource controls
 

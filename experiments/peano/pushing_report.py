@@ -13,7 +13,7 @@ from rechunk.recovery import telemetry
 from rechunk.recovery.pushing import ACTION_LIMIT
 from rechunk.recovery.pushing_comparison import teacher_comparison
 
-from . import pushing
+from . import pushing, pushing_windows
 
 NAMES = {
     "ReCHUNK": "PATCH",
@@ -87,12 +87,15 @@ def _cohort(folder, task, audits):
         sets.append({i for i, row in rows.items() if row["accepted"]})
     ids = sorted(set.intersection(*sets)) if sets else []
     fallback = bool(methods and not ids)
-    if cohort != {"policy": policy, "ids": ids, "fallback": fallback}:
+    expected = {"policy": policy, "ids": ids, "fallback": fallback}
+    if "supervision" in task:
+        expected.update(supervision=task["supervision"], windows=2 * len(ids))
+    if cohort != expected:
         raise ValueError(f"Changed training cohort at {folder}")
-    return len(ids), fallback
+    return ids, fallback
 
 
-def _scores(folder, policy, groups, expert, goal, count, fallback):
+def _scores(folder, policy, groups, expert, goal, count, fallback, mode=None):
     """Check row identity, handoff states and success labels against every archived trace."""
     splits = defaultdict(list)
     with (folder / "evaluation.csv").open() as f:
@@ -118,6 +121,7 @@ def _scores(folder, policy, groups, expert, goal, count, fallback):
                     not s
                     or (int(s["group"]), int(s["row"]), int(s["handoff_step"])) != (group, i, q)
                     or s["policy"] != policy
+                    or s.get("supervision") != mode
                     or s["type"] != row["type"]
                     or s["phase"] != row["phase"]
                     or int(s["draw"]) != row["draw"]
@@ -160,30 +164,68 @@ def _compare(rows, key, policy, scores, fallback, reference):
         )
 
 
-def _one_seed(root, cfg, stages, seed, tables, shooting_horizon=None):
+def _one_seed(root, cfg, stages, seed, tables, config):
+    shooting_horizon = config.get("shooting_horizon")
     base = root / pushing.base_id(seed)
     bank = read_json(base / "proposals.json")
     groups = read_json(base / "handoffs.json")
     check_groups(groups, cfg)
     with np.load(base / "data.npz", allow_pickle=False) as data:
         expert, goal = data["x"][0], data["goal"]
+        if config.get("intermediate"):
+            commands = data["u"][:1]
     audits = _audits(root, [t for t in stages["teacher"] if t["seed"] == seed], bank)
     for (kind, b, geom, m), a in audits.items():
+        if config.get("intermediate"):
+            tables["eligibility"].append(
+                {
+                    "seed": seed,
+                    "kind": kind,
+                    "B": b,
+                    "geometry": geom,
+                    "method": m,
+                    "proposals": len(a),
+                    "extended_suffix_rejections": sum(
+                        r["reason"] == "extended_suffix" for r in a.values()
+                    ),
+                    "accepted": sum(r["accepted"] for r in a.values()),
+                }
+            )
         if m != "lift":
             continue
         shot = audits[kind, b, "standard", "shooting"]
         for row in teacher_comparison([*a.values(), *shot.values()]):
             tables["teachers"].append(dict(seed=seed, kind=kind, B=b, geometry=geom, **row))
 
-    result = {}
+    result, labels = {}, {}
     for task in stages["student"]:
         if task["seed"] != seed:
             continue
         folder = root / task["id"]
         kind, b, geom, policy = (task[k] for k in ("kind", "B", "geometry", "policy"))
-        count, fallback = _cohort(folder, task, audits)
-        scores = _scores(folder, policy, groups, expert, goal, count, fallback)
-        result[kind, b, geom, policy] = (policy, scores, fallback)
+        ids, fallback = _cohort(folder, task, audits)
+        count = len(ids)
+        mode = task.get("supervision", "single")
+        if "supervision" in task:
+            from .pushing_jobs import _labels
+
+            key = (kind, b, geom, task["method"])
+            if key not in labels:
+                # Read each teacher's decisions once per seed, independently of training.
+                subcfg = dict(cfg, B=b, geometry=geom)
+                labels[key] = _labels(
+                    root, config, task, subcfg, {"u": commands}, bank, task["method"]
+                )
+                accepted = {i for i, a in audits[key].items() if a["accepted"]}
+                if labels[key].keys() != accepted:
+                    raise ValueError(f"Teacher journal and audit disagree for {key}")
+            pushing_windows.check_rows(
+                folder, mode, ids, labels[key], commands[0], cfg["K"], b, cfg["H"]
+            )
+        scores = _scores(
+            folder, policy, groups, expert, goal, count, fallback, task.get("supervision")
+        )
+        result[kind, b, geom, policy, mode] = (policy, scores, fallback)
         for split, values in scores.items():
             tables["seeds"].append(
                 dict(
@@ -192,6 +234,7 @@ def _one_seed(root, cfg, stages, seed, tables, shooting_horizon=None):
                     B=b,
                     geometry=geom,
                     policy=policy,
+                    **({"supervision": mode} if config.get("intermediate") else {}),
                     split=split,
                     labels=count,
                     fallback=fallback,
@@ -200,38 +243,50 @@ def _one_seed(root, cfg, stages, seed, tables, shooting_horizon=None):
                 )
             )
 
-    for (kind, b, geom, policy), (_, scores, fallback) in result.items():
+    for (kind, b, geom, policy, mode), (_, scores, fallback) in result.items():
         if policy in SHARED:
             continue
-        refs = [result["shared", 0, "standard", "Continued BC"]]
+        refs = [result["shared", 0, "standard", "Continued BC", "single"]]
         if policy == "ReCHUNK":
             refs.extend(
                 [
-                    result[kind, b, "standard", "Shooting"],
-                    result[kind, b, geom, "Direct"],
-                    result[kind, b, "standard", "Fixed"],
+                    result[kind, b, "standard", "Shooting", mode],
+                    result[kind, b, geom, "Direct", mode],
+                    result[kind, b, "standard", "Fixed", mode],
                 ]
             )
-            if geom != "standard" and (kind, b, "standard", policy) in result:
-                _, reference, flagged = result[kind, b, "standard", policy]
+            if geom != "standard" and (kind, b, "standard", policy, mode) in result:
+                _, reference, flagged = result[kind, b, "standard", policy, mode]
                 refs.append(("Standard PATCH", reference, flagged))
             if shooting_horizon is not None and shooting_horizon != b:
-                _, reference, flagged = result[kind, shooting_horizon, "standard", "Shooting"]
+                _, reference, flagged = result[kind, shooting_horizon, "standard", "Shooting", mode]
                 refs.append((f"Shooting B={shooting_horizon}", reference, flagged))
         if policy == "Matched PATCH":
-            refs.append(result[kind, b, geom, "Matched shooting"])
+            refs.append(result[kind, b, geom, "Matched shooting", mode])
         if policy == "Paired lift":
-            refs.append(result[kind, b, geom, "Paired direct"])
+            refs.append(result[kind, b, geom, "Paired direct", mode])
         key = {"seed": seed, "kind": kind, "B": b, "geometry": geom}
+        if config.get("intermediate"):
+            key["supervision"] = mode
         for other in refs:
             _compare(tables["paired"], key, policy, scores, fallback, other)
 
 
-def _summary(rows, seeds, contrast=False):
+def _summary(rows, seeds, contrast=False, *, effects=False):
     """Equal weight per fit. Keep controls once and flag every empty-pool fallback."""
     from scipy.stats import t
 
-    fields = ["kind", "B", "geometry", "policy", "split"] + (["comparator"] if contrast else [])
+    fields = ["kind", "B", "geometry"]
+    if effects:
+        contrast = True
+        fields.extend(("pool", "effect", "split"))
+    else:
+        fields.append("policy")
+        if rows and "supervision" in rows[0]:
+            fields.append("supervision")
+        fields.append("split")
+        if contrast:
+            fields.append("comparator")
     by_key = defaultdict(list)
     for r in rows:
         by_key[tuple(r[k] for k in fields)].append(r)
@@ -266,9 +321,17 @@ def _summary(rows, seeds, contrast=False):
         yield row
 
 
-def _text(config, summary, deltas):
+def _text(config, summary, deltas, effects=(), eligibility=()):
     def show(value, fmt=".2f"):
         return "—" if value is None else format(value, fmt)
+
+    def interval(row):
+        if row["fits"] < 2:
+            return "—"
+        return f"[{row['delta_final_success_lo']:+.2f}, {row['delta_final_success_hi']:+.2f}]"
+
+    def label_mode(row):
+        return " · " + row["supervision"] if row.get("supervision") in pushing.WINDOWS else ""
 
     out = [
         "# Differentiable planar pushing",
@@ -287,7 +350,7 @@ def _text(config, summary, deltas):
     ]
     for row in summary:
         if row["split"] == "controlled":
-            label = NAMES.get(row["policy"], row["policy"])
+            label = NAMES.get(row["policy"], row["policy"]) + label_mode(row)
             out.append(
                 f"| {row['kind']} | {row['B'] or '—'} | {row['geometry']} | {label} | "
                 f"{show(row['final_success_pct'])} | {show(row['success_pct'])} | {row['fallbacks']} |"
@@ -313,16 +376,66 @@ def _text(config, summary, deltas):
         if row["split"] == "controlled" and (
             independent or comparator in ("Shooting", "Matched shooting")
         ):
-            ci = (
-                "—"
-                if row["fits"] < 2
-                else f"[{row['delta_final_success_lo']:+.2f}, {row['delta_final_success_hi']:+.2f}]"
-            )
             pool = "shared" if row["policy"] == "Matched PATCH" else "all"
+            pool += label_mode(row)
             shot = config["shooting_horizon"] if independent else row["B"]
             out.append(
                 f"| {row['kind']} | {row['B']} | {shot} | {row['geometry']} | {pool} | "
-                f"{show(row['delta_final_success_pp'], '+.2f')} | {ci} | {row['fits']}/{len(config['seeds'])} |"
+                f"{show(row['delta_final_success_pp'], '+.2f')} | {interval(row)} | "
+                f"{row['fits']}/{len(config['seeds'])} |"
+            )
+    if effects:
+        out.extend(
+            [
+                "",
+                "## Effect of teaching the next replan",
+                "",
+                (
+                    "Repeat uses the initial correction for both halves of the augmented batch. "
+                    "Intermediate uses the state after four corrected commands for the second half. "
+                    "Each gain is intermediate minus repeat in final success percentage points. "
+                    "The interaction is the PATCH gain minus the CCIL-MS gain within each fit. "
+                    "A positive interaction alone does not establish a higher final success rate."
+                ),
+                "",
+                "| Dynamics | B | Training starts | Effect | Gain (pp) | 95% interval | Valid fits |",
+                "|---|---:|---|---|---:|---|---:|",
+            ]
+        )
+        for r in effects:
+            if r["split"] == "controlled":
+                out.append(
+                    f"| {r['kind']} | {r['B']} | {r['pool']} | {r['effect']} | "
+                    f"{show(r['delta_final_success_pp'], '+.2f')} | {interval(r)} | "
+                    f"{r['fits']}/{len(config['seeds'])} |"
+                )
+        out.extend(
+            [
+                "",
+                (
+                    "[Effects](effects.csv) · [Effects by fit](effects_by_seed.csv) · "
+                    "[Paired contact replay](motion.html)"
+                ),
+                "",
+                "## Eligible corrections",
+                "",
+                (
+                    "Both arms require the extra four expert commands to pass the suffix check. "
+                    "These counts sum over fits. [Eligibility by fit](eligibility.csv)"
+                ),
+                "",
+                "| Dynamics | B | Teacher | Attempted | Rejected by extra check | Accepted |",
+                "|---|---:|---|---:|---:|---:|",
+            ]
+        )
+        totals = defaultdict(list)
+        for r in eligibility:
+            totals[r["kind"], r["B"], r["method"]].append(r)
+        for (kind, b, method), rows in totals.items():
+            name = pushing.PRIMARY[method]
+            out.append(
+                f"| {kind} | {b} | {NAMES.get(name, name)} | {sum(r['proposals'] for r in rows)} | "
+                f"{sum(r['extended_suffix_rejections'] for r in rows)} | {sum(r['accepted'] for r in rows)} |"
             )
     out.extend(
         [
@@ -348,14 +461,28 @@ def run(root, config, task):
     cfg = pushing.settings(config)
     stages = {s["name"]: s["tasks"] for s in pushing.graph(config)}
     tables = {"teachers": [], "seeds": [], "paired": []}
+    if config.get("intermediate"):
+        tables["eligibility"] = []
     for seed in config["seeds"]:
-        _one_seed(root, cfg, stages, seed, tables, config.get("shooting_horizon"))
+        _one_seed(root, cfg, stages, seed, tables, config)
     tables["summary"] = list(_summary(tables["seeds"], config["seeds"]))
     tables["deltas"] = list(_summary(tables["paired"], config["seeds"], True))
+    if config.get("intermediate"):
+        tables["effects_by_seed"] = list(pushing_windows.effects(tables["seeds"]))
+        tables["effects"] = list(_summary(tables["effects_by_seed"], config["seeds"], effects=True))
     for name, rows in tables.items():
         write_csv(out / f"{name}.csv", rows)
-    write_text(out / "report.md", _text(config, tables["summary"], tables["deltas"]))
-    group = f"peano-{config['study']}-{config['run_id'][:12]}"
+    write_text(
+        out / "report.md",
+        _text(
+            config,
+            tables["summary"],
+            tables["deltas"],
+            tables.get("effects"),
+            tables.get("eligibility"),
+        ),
+    )
+    group = pushing.tracking_group(config)
     info = {
         "cells": {"report": {"kind": "report"}},
         "cfg": cfg,
@@ -369,6 +496,8 @@ def run(root, config, task):
             for r in tables[name]:
                 if r["split"] == "controlled":
                     code = f"{name}/{r['kind']}/b{r['B']}/{r['geometry']}/{r['policy']}"
+                    if r.get("supervision") in pushing.WINDOWS:
+                        code += "/" + r["supervision"]
                     if "comparator" in r:
                         code += "-vs-" + r["comparator"]
                     logger.metrics(code, r)
@@ -377,3 +506,13 @@ def run(root, config, task):
                 # Pooled across proposal types within a fit, still one record per seed.
                 code = f"teacher/{r['kind']}/b{r['B']}/{r['geometry']}/{r['pool']}/s{r['seed']}"
                 logger.metrics(code, r)
+        if config.get("intermediate"):
+            from rechunk.recovery.gallery import write_gallery
+
+            for r in tables["eligibility"]:
+                logger.metrics(f"eligibility/{r['kind']}/b{r['B']}/{r['method']}/s{r['seed']}", r)
+            for r in tables["effects"]:
+                if r["split"] == "controlled":
+                    logger.metrics(f"effects/{r['kind']}/b{r['B']}/{r['pool']}/{r['effect']}", r)
+            pushing_windows.movies(root, config, stages["student"], logger)
+            write_gallery(out, out / "motion.html", sorted((out / "motion").glob("*.npz")))

@@ -30,6 +30,11 @@ def parser():
         p.add_argument("--seeds", type=int, nargs="+", help="Paired policy fit seeds")
         p.add_argument("--data-seed", type=int, help="Pendulum dataset seed, independent of fits")
         p.add_argument("--confirm", action="store_true", help="Locked, held-out pushing evaluation")
+        p.add_argument(
+            "--intermediate",
+            action="store_true",
+            help="Pushing: compare repeating the initial correction with teaching the next replan",
+        )
         p.add_argument("--horizons", type=int, nargs="+", choices=(8, 12, 16))
         p.add_argument(
             "--shooting-horizon",

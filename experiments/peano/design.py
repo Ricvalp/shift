@@ -39,6 +39,8 @@ def _unique(values, what):
 
 def configuration(a):
     confirm = a.confirm
+    if a.intermediate and a.study != "pushing":
+        raise ValueError("--intermediate requires pushing with K=4")
     if confirm and (a.study != "pushing" or a.profile != "full"):
         raise ValueError("--confirm requires pushing --profile full")
     if not confirm and a.shooting_horizon is not None:
@@ -73,10 +75,14 @@ def configuration(a):
         if confirm:
             cfg["shooting_horizon"] = a.shooting_horizon or a.horizons[0]
         k8 = a.study == "k8"
+        if a.intermediate:
+            cfg["intermediate"] = True
+        default_lengths = [8] if k8 else [16] if a.intermediate else [8, 16]
+        default_metrics = ["standard"] if k8 or a.intermediate else GEOMETRIES
         cfg.update(
             kinds=_unique(a.kinds or (KINDS if k8 or confirm else ["exact"]), "dynamics"),
-            horizons=_unique(a.horizons or ([8] if k8 else [8, 16]), "horizons"),
-            geometries=_unique(a.geometries or (["standard"] if k8 else GEOMETRIES), "metrics"),
+            horizons=_unique(a.horizons or default_lengths, "horizons"),
+            geometries=_unique(a.geometries or default_metrics, "metrics"),
             shards=a.shards if a.shards is not None else 4,
         )
         if not 1 <= cfg["shards"] <= (12 if a.profile == "pilot" else 96):

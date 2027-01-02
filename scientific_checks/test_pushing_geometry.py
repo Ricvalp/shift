@@ -74,3 +74,40 @@ def test_full_length_free_motion_label_without_suffix(geometry, method):
     assert np.max(abs(label["actions"])) <= dyn.limit
     reached = dyn.path(label["query"], label["actions"])[-1]
     np.testing.assert_allclose(reached / dyn.scale, states[-1] / dyn.scale, atol=1e-6, rtol=0)
+
+
+@pytest.mark.parametrize("method", ["lift", "shooting"])
+@pytest.mark.parametrize("b", [8, 16])
+def test_intermediate_window_replays_the_corrected_prefix(method, b):
+    """User-run independent replay from a displaced free-motion start."""
+    from experiments.peano.pushing_jobs import _two_windows
+
+    dyn = dynamics(pushing)
+    start, commands = pushing._reference()
+    start[0] = -1.0
+    commands = commands[:24]
+    states = dyn.path(start, commands)
+    data = {"x": states[None], "u": commands[None]}
+    cfg = {
+        "K": 4,
+        "B": b,
+        "H": 16,
+        "geometry": "standard",
+        "intermediate": True,
+        "restarts": 8,
+        "lm_steps": 50,
+        "suffix_tol": 1e-3,
+        "solver": {"endpoint_tol": 1e-6},
+    }
+    spec = {"time": 0, "id": 1, "condition": "assisted", "prefix": commands[:4] + [0.03, -0.02]}
+    label = make_label(cfg, data, dyn, spec, method, key=1)
+    assert label["accepted"], label
+    x, u = _two_windows(cfg, data, [label], "intermediate")
+    trajectory = dyn.path(start, np.vstack((spec["prefix"], u[0])))
+    np.testing.assert_array_equal(x, trajectory[[4, 8]])
+    assert not np.array_equal(x[1], states[8])
+    np.testing.assert_array_equal(u[1, : b - 4], u[0, 4:b])
+    np.testing.assert_array_equal(u[1, b - 4 :], commands[4 + b : 24])
+    continuation = dyn.path(x[1], u[1])
+    np.testing.assert_array_equal(continuation[:13], trajectory[8:21])
+    assert dyn.distance(continuation[-1], states[24]) <= cfg["suffix_tol"]

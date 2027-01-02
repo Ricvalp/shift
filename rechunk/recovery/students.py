@@ -36,7 +36,22 @@ def _windows(data, h):
     return data["x"][0, : len(u) - h + 1], np.stack([u[i : i + h] for i in range(len(u) - h + 1)])
 
 
-def train(cfg, examples, extra, key, device, out, log, parent=None):
+def _added_indices(size, count, gen, device, two_windows):
+    """Draw source IDs just as in single-window training, then select the second block.
+
+    Both blocks have the same sorted proposal IDs. Selecting by batch position keeps
+    the two groups equally frequent without consuming any additional random draws.
+    """
+    if two_windows and (size % 2 or count % 2):
+        raise ValueError("Expected two equal training blocks and an even augmented batch")
+    sources = size // 2 if two_windows else size
+    ids = torch.randint(sources, (count,), generator=gen, device=device)
+    if two_windows:
+        ids[count // 2 :] += sources
+    return ids
+
+
+def train(cfg, examples, extra, key, device, out, log, parent=None, *, two_windows=False):
     """Clone raw and EMA weights, reset optimizer and use paired batches."""
     out.mkdir(parents=True, exist_ok=True)
     total = cfg["base_steps"] if parent is None else cfg["post_steps"]
@@ -53,6 +68,8 @@ def train(cfg, examples, extra, key, device, out, log, parent=None):
             not len(x)
             or u.shape != (len(x), cfg["H"], 2)
             or x.shape != (len(x), 8)
+            or not np.isfinite(x).all()
+            or not np.isfinite(u).all()
             or np.any(abs(u) > p.ACTION_LIMIT)
         ):
             raise ValueError("Invalid post-training pairs")
@@ -61,6 +78,8 @@ def train(cfg, examples, extra, key, device, out, log, parent=None):
             for a in (x / p.STATE_SCALE, u / p.ACTION_LIMIT)
         )
 
+    if two_windows and (extra is None or parent is None):
+        raise ValueError("Paired windows require a nonempty post-training cohort")
     ds = pair(examples)
     added = pair(extra) if extra is not None else ds
     curve = []
@@ -82,7 +101,7 @@ def train(cfg, examples, extra, key, device, out, log, parent=None):
     for step in range(start + 1, total + 1):
         ids = [
             torch.randint(len(ds[0]), (batch // 2,), generator=gen, device=device),
-            torch.randint(len(added[0]), (batch // 2,), generator=gen, device=device),
+            _added_indices(len(added[0]), batch // 2, gen, device, two_windows),
         ]
         h, y = [torch.cat((a[ids[0]], b[ids[1]])) for a, b in zip(ds, added, strict=True)]
         noise = torch.randn(y.shape, generator=gen, device=device)
@@ -211,8 +230,12 @@ def make_label(cfg, data, model, spec, method, *, key):
     q = t + cfg["K"]
     b = cfg["B"]
     X, U = data["x"][0], data["u"][0]
-    if not 0 < cfg["K"] <= b <= cfg["H"] or t < 0 or q + cfg["H"] > len(U):
+    end = q + cfg["H"]
+    extra = cfg["K"] if cfg.get("intermediate") else 0
+    if not 0 < cfg["K"] <= b <= cfg["H"] or t < 0 or end + extra > len(U):
         raise ValueError("Invalid pushing horizon or incomplete correction window")
+    if extra and b <= extra:
+        raise ValueError("The second window must start inside the correction")
     geometry = cfg.get("geometry", "standard")
     if geometry != "standard" and method not in ("lift", "direct"):
         raise ValueError(f"{method} must use standard geometry")
@@ -290,15 +313,28 @@ def make_label(cfg, data, model, spec, method, *, key):
     meta["predicted_end_error"] = error
     if error >= miss - 1e-10:
         return dict(meta, reason="no_improvement")
-    if b == cfg["H"]:
-        # A full-length correction has no expert suffix to replay or check.
-        return dict(meta, accepted=True, reason="ok", actions=res.u, suffix_numerical_error=None)
-    suffix = U[q + b : q + cfg["H"]]
-    follow = model.distance(model.path(final, suffix)[-1], model.path(target, suffix)[-1])
-    meta["suffix_numerical_error"] = follow
-    if follow > cfg["suffix_tol"]:
-        return dict(meta, reason="suffix")
-    return dict(meta, accepted=True, reason="ok", actions=np.vstack((res.u, suffix)))
+    # Validate both suffix endpoints with the same teacher. Both training arms
+    # share this decision, including any rejection on the extra K commands.
+    suffix = U[q + b : end + extra]
+    original = cfg["H"] - b
+    meta["suffix_numerical_error"] = None
+    if len(suffix):
+        realized = model.path(final, suffix)
+        ideal = model.path(target, suffix)
+        if original:
+            follow = model.distance(realized[original], ideal[original])
+            meta["suffix_numerical_error"] = follow
+            if follow > cfg["suffix_tol"]:
+                return dict(meta, reason="suffix")
+        if extra:
+            follow = model.distance(realized[-1], ideal[-1])
+            meta["extended_suffix_error"] = follow
+            if follow > cfg["suffix_tol"]:
+                return dict(meta, reason="extended_suffix")
+            # State after the first K corrected actions, before any physical audit.
+            meta["replan_query"] = corrected[k]
+    actions = np.vstack((res.u, suffix[:original])) if original else res.u
+    return dict(meta, accepted=True, reason="ok", actions=actions)
 
 
 def _pose_error(x, y):

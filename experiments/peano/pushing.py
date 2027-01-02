@@ -25,6 +25,9 @@ EXTRA = {
     "Matched PATCH": "lift",
     "Matched shooting": "shooting",
 }
+WINDOWS = ("repeat", "intermediate")
+# These controls have no corrected rollout of their own.
+SINGLE = ("Base", "Continued BC", "Duplication", "Copied")
 
 
 def base_id(seed):
@@ -50,6 +53,12 @@ def settings(config):
     cfg = cli.resolve(args, pushing)
     cfg["K"] = 8 if config["study"] == "k8" else 4
     cfg["kinds"] = [kind for kind in config["kinds"] if kind != "exact"]
+    if config.get("intermediate"):
+        cfg["intermediate"] = True
+        if max(cfg["train_times"]) + 2 * cfg["K"] + cfg["H"] > pushing.STEPS:
+            raise ValueError("Missing expert commands after the next replan")
+        if cfg["policy_batch"] % 4:
+            raise ValueError("Two equally sized corrective groups require a multiple of four")
     if config.get("confirm"):
         if config["profile"] != "full" or config["study"] != "pushing":
             raise ValueError("Held-out handoffs are reserved for the full K=4 study")
@@ -73,8 +82,10 @@ def _required(method, policy):
     return (method,)
 
 
-def _student(fit, kind, b, geometry, method, policy, shards):
+def _student(fit, kind, b, geometry, method, policy, shards, supervision=None):
     slug = policy.lower().replace(" ", "-")
+    if supervision:
+        slug += "-" + supervision
     deps = [
         _teacher_id(fit, kind, b, geometry, source, i)
         for source in _required(method, policy)
@@ -90,6 +101,7 @@ def _student(fit, kind, b, geometry, method, policy, shards):
         "geometry": geometry,
         "method": method,
         "policy": policy,
+        **({"supervision": supervision} if supervision else {}),
     }
 
 
@@ -104,6 +116,7 @@ def stages(
     shards: int,
     confirm: bool = False,
     shooting_horizon: int | None = None,
+    intermediate: bool = False,
 ) -> list[dict]:
     """The proposal index, never its assigned process, determines each random draw."""
     from rechunk.recovery.cli import PILOT, PUSHING
@@ -119,6 +132,8 @@ def stages(
         raise ValueError("Unsupported dynamics or geometry")
     if any(type(b) is not int or b not in (8, 12, 16) for b in horizons):
         raise ValueError("Choose B from 8, 12 and 16")
+    if intermediate and (study != "pushing" or tuple(geometries) != ("standard",)):
+        raise ValueError("Study intermediate supervision at K=4 with standard geometry")
     if shooting_horizon is not None and (not confirm or shooting_horizon not in (8, 12, 16)):
         raise ValueError("A separate shooting horizon is only available for confirmation")
     if confirm and (
@@ -184,11 +199,13 @@ def stages(
                         "depends": parents.copy(),
                     }
                 )
-            for method, geometry in variants:
-                policies.append(_student(fit, kind, b, geometry, method, PRIMARY[method], shards))
-            if study == "k8" or (confirm and b in horizons):
-                for policy, method in EXTRA.items():
-                    policies.append(_student(fit, kind, b, geometries[0], method, policy, shards))
+            cohorts = [(m, g, PRIMARY[m]) for m, g in variants]
+            if study == "k8" or ((confirm or intermediate) and b in horizons):
+                cohorts.extend((m, geometries[0], p) for p, m in EXTRA.items())
+            for method, geometry, policy in cohorts:
+                modes = WINDOWS if intermediate and policy not in SINGLE else (None,)
+                for mode in modes:
+                    policies.append(_student(fit, kind, b, geometry, method, policy, shards, mode))
 
     report = {
         "stage": "report",
@@ -209,6 +226,7 @@ def graph(config):
         **{k: config[k] for k in keys},
         confirm=config.get("confirm", False),
         shooting_horizon=config.get("shooting_horizon"),
+        intermediate=config.get("intermediate", False),
     )
 
 
@@ -226,7 +244,7 @@ def run(root: Path, config: dict, task: dict) -> None:
     out = root / task["id"]
     stage = task["stage"]
     name = task["id"].replace("/", "-")
-    group = f"peano-{config['study']}-{config['run_id'][:12]}"
+    group = tracking_group(config)
     info = {
         "profile": config["profile"],
         "cfg": cfg,
@@ -255,3 +273,8 @@ def run(root: Path, config: dict, task: dict) -> None:
         clips = sorted((out / "motion").glob("*.npz"))
         if clips:
             write_gallery(out, out / "motion.html", clips)
+
+
+def tracking_group(config):
+    suffix = "-intermediate" if config.get("intermediate") else ""
+    return f"peano-{config['study']}{suffix}-{config['run_id'][:12]}"

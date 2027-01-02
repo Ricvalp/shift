@@ -13,11 +13,11 @@ import torch
 
 from experiments.pushing_horizons.design import check_groups
 from rechunk.artifacts import Journal
-from rechunk.io import digest, read_json, seed, write_csv, write_json
+from rechunk.io import atomic, digest, read_json, seed, write_csv, write_json
 from rechunk.recovery import cli, diagnostics, pushing, students
 from rechunk.recovery.transport import dynamics
 
-from .pushing import _required, _teacher_id, _wm_id, base_id
+from .pushing import WINDOWS, _required, _teacher_id, _wm_id, base_id
 
 
 def _curve(out, logger, prefix, *, wm=False):
@@ -118,12 +118,23 @@ def _check_label(label, spec, method, geometry, cfg, data):
         or type(label["accepted"]) is not bool
     ):
         raise ValueError(f"Unexpected proposal metadata for {spec['id']}")
+    q = spec["time"] + cfg["K"]
+    b, h = cfg["B"], cfg["H"]
+    if cfg.get("intermediate"):
+        if not 0 < cfg["K"] < b <= h or q + h + cfg["K"] > len(data["u"][0]):
+            raise ValueError(f"Incomplete second window for {spec['id']}")
+        if label["accepted"]:
+            state = np.asarray(label["replan_query"])
+            if (
+                state.shape != (8,)
+                or not np.isfinite(state).all()
+                or not 0 <= label["extended_suffix_error"] <= cfg["suffix_tol"]
+            ):
+                raise ValueError(f"Invalid next replan for {spec['id']}")
     if not label["accepted"]:
         return
     actions = np.asarray(label["actions"])
     query = np.asarray(label["query"])
-    q = spec["time"] + cfg["K"]
-    b, h = cfg["B"], cfg["H"]
     if (
         actions.shape != (h, 2)
         or not np.isfinite(actions).all()
@@ -216,6 +227,27 @@ def _labels(root, config, task, cfg, data, bank, method):
     return accepted
 
 
+def _two_windows(cfg, data, rows, mode):
+    """Block 1 starts at q. Block 2 repeats q or starts at q+K for the same IDs."""
+    k, b, h = cfg["K"], cfg["B"], cfg["H"]
+    if mode not in WINDOWS or not 0 < k < b <= h:
+        raise ValueError("Invalid intermediate supervision protocol")
+    x = np.stack([r["query"] for r in rows])
+    u = np.stack([r["actions"] for r in rows])
+    if mode == "repeat":
+        return np.concatenate((x, x)), np.concatenate((u, u))
+    # The first window already includes the expert suffix up to q+H. Keep
+    # its last H-K entries, then append exactly K more demonstration actions.
+    commands = data["u"][0]
+    ends = [r["time"] + k + h for r in rows]
+    if any(end + k > len(commands) for end in ends):
+        raise ValueError("Expert suffix truncated at the next replan")
+    tail = np.stack([commands[end : end + k] for end in ends])
+    shifted = np.concatenate((u[:, k:], tail), axis=1)
+    next_x = np.stack([r["replan_query"] for r in rows])
+    return np.concatenate((x, next_x)), np.concatenate((u, shifted))
+
+
 def _cohort(root, config, task, cfg, data, bank):
     """Construct the native cohort from just the journals used by this policy."""
     name = task["policy"]
@@ -227,6 +259,9 @@ def _cohort(root, config, task, cfg, data, bank):
         labels[method] = _labels(root, config, task, cfg, data, bank, method)
     for policy, pairs, ids in students.cohorts(cfg, data, labels):
         if policy == name:
+            if ids and "supervision" in task:
+                rows = [labels[task["method"]][i] for i in ids]
+                pairs = _two_windows(cfg, data, rows, task["supervision"])
             return pairs, ids
     raise ValueError(f"Unknown policy {name}")
 
@@ -243,7 +278,24 @@ def student(root, config, task, cfg, out, logger):
 
     pairs, ids = _cohort(root, config, task, cfg, data, bank)
     fallback = name not in ("Base", "Continued BC") and pairs is None
-    write_json(out / "cohort.json", {"policy": name, "ids": ids, "fallback": fallback})
+    mode = task.get("supervision")
+    cohort = {"policy": name, "ids": ids, "fallback": fallback}
+    if mode:
+        cohort.update(supervision=mode, windows=2 * len(ids))
+        if pairs is not None:
+            # Save the unscaled training rows in sampler order. Each proposal
+            # appears once per block. The policy sees only state and commands.
+            times = np.array([bank[i]["time"] + cfg["K"] for i in ids])
+            shift = cfg["K"] if mode == "intermediate" else 0
+            with atomic(out / "windows.npz") as tmp:
+                np.savez_compressed(
+                    tmp,
+                    ids=np.tile(ids, 2),
+                    q=np.concatenate((times, times + shift)),
+                    x=pairs[0],
+                    u=pairs[1],
+                )
+    write_json(out / "cohort.json", cohort)
     if name != "Base":
         net = students.train(
             cfg,
@@ -254,12 +306,23 @@ def student(root, config, task, cfg, out, logger):
             out,
             _curve(out, logger, "post"),
             parent,
+            two_windows=bool(mode and pairs is not None),
         )
     rows, examples = students.evaluate(cfg, data, net, key, name, groups, out)
     for row in rows:
         row.update(distinct_labels=len(ids), fallback=fallback)
+        if mode:
+            row["supervision"] = mode
     write_csv(out / "evaluation.csv", rows)
     metrics = {"policy": name, "distinct_labels": len(ids), "fallback": fallback}
+    if mode:
+        metrics.update(
+            supervision=mode,
+            training_windows=2 * len(ids),
+            replan_examples_per_update=(
+                cfg["policy_batch"] // 4 if ids and mode == "intermediate" else 0
+            ),
+        )
     for split in ("controlled", "natural", "nominal"):
         selected = [r for r in rows if r["type"] == split]
         metrics[f"{split}_trials"] = len(selected)
@@ -273,6 +336,8 @@ def student(root, config, task, cfg, out, logger):
     # Identical prescribed handoff and draw, chosen before seeing any outcomes.
     q, x = examples["contact"]
     title = {"ReCHUNK": "PATCH", "Shooting": "CCIL-MS"}.get(name, name)
+    if mode:
+        title += " · " + mode
     if fallback:
         title += " (BC)"
     logger.movie(
