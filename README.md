@@ -5,7 +5,7 @@ Start with [RUN_PHASE1.md](RUN_PHASE1.md) for the workstation and Peano sequence
 - [Peano parallel pendulum and planar pushing studies](docs/peano.md)
 - [Optional Pendulum saturation study and run commands](docs/pendulum_boundary.md)
 - [Pendulum BC diagnostics and autonomous policies (1C.0, 1C and 1D)](docs/pendulum_students.md)
-- [PandaPickCube flow matching, local data and CPU playback](docs/panda.md)
+- [PandaPickCube with differentiable physics on Peano](docs/panda_study.md) and [native flow matching baseline](docs/panda.md)
 - [Pendulum and differentiable pushing runs](docs/recovery.md) with [interactive motion playback](docs/playback.md)
 - [Two-link reference and supplements](docs/arm.md)
 - [ICML 2027 figure style, print sizes and PDF checks](results/ICML_FIGURES.md)

@@ -19,7 +19,7 @@ def software():
         *(ROOT / "hpc" / "peano").glob("*.*"),
     ]
     deps = versions()
-    for package in ("wandb", "pillow"):
+    for package in ("wandb", "pillow", "jax", "jaxlib", "mujoco", "mujoco-mjx"):
         try:
             deps[package] = metadata.version(package)
         except metadata.PackageNotFoundError:
@@ -225,6 +225,8 @@ def batches(stage, options, done=()):
 def resources(stage, options, width):
     gpu = stage["gpu"]
     partition = options["gpu_partition" if gpu else "cpu_partition"]
+    if stage.get("mjx"):
+        return dict(partition=partition, gres=None, cpus=8, memory=32, time="12:00:00")
     # Independent GPU clients also need CPU for dataloading, evaluation and logging.
     return {
         "partition": partition,

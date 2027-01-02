@@ -1,0 +1,6 @@
+-r requirements.txt
+-r ../../requirements-wandb.txt
+mujoco-mjx==3.11.0
+jax==0.6.2
+jaxlib==0.6.2
+pytest==8.3.5

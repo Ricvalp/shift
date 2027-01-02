@@ -2,7 +2,7 @@
 
 [Pendulum protocol](peano_pendulum.md) · [Planar pushing protocol](peano_pushing.md) · [Research plan](experiment_plan.md) · [Partition and CUDA checks](../hpc/hpc_quickstart.md)
 
-**Current batch** · [Pushing horizons and new motions](peano_paths.md) · **Next** · [Held-out pushing confirmation](peano_confirmation.md)
+[Pushing horizons and new motions](peano_paths.md) · [Held-out pushing confirmation](peano_confirmation.md) · [PandaPickCube with differentiable physics](panda_study.md)
 
 Start the pendulum and differentiable planar pushing pilots together. They build their inputs from the checkout, so no workstation data or old checkpoints need to be copied. These studies use the pendulum and the smooth planar pusher. The public Push-T workflow remains in [RUN_PHASE1.md](../RUN_PHASE1.md).
 

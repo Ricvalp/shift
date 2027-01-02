@@ -28,7 +28,9 @@ def _configure(config):
 
 def _one(root, config, task, parents):
     _configure(config)
-    if "paths_lock" in config:
+    if config["study"] == "panda":
+        from experiments.panda.study import run
+    elif "paths_lock" in config:
         from .paths_confirmation import run
     elif "refit_from" in config:
         from .pushing_refit import run

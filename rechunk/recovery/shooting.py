@@ -1,4 +1,4 @@
-"""Box-constrained endpoint shooting for the planar pushing comparison."""
+"""Box-constrained endpoint shooting for Markov dynamics."""
 
 from time import perf_counter
 
@@ -17,7 +17,7 @@ def _endpoint_jacobian(dyn, states, commands):
     return checked(physical / dyn.scale[:, None] * dyn.limit)
 
 
-def _trial(v, residual, jac, damping):
+def _trial(v, residual, jac, damping, *, roundoff_log=None):
     """Minimize ||J d + r||² + damping ||d||² subject to -1 <= v + d <= 1."""
     lo, hi = -1.0 - v.ravel(), 1.0 - v.ravel()
     # BVLS solves augmented least-squares problems on the free variables.
@@ -36,6 +36,19 @@ def _trial(v, residual, jac, damping):
     # Assign active components exactly, avoiding roundoff in v + (1 - v).
     trial[step == lo] = -1.0
     trial[step == hi] = 1.0
+    if roundoff_log is not None:
+        # BVLS can mark a face active while interpolation leaves its value
+        # one or two ulps outside. Only restore the solver-selected face.
+        # A free component, wrong face or larger violation still fails.
+        outside = np.abs(trial) > 1
+        if outside.any():
+            faces = result.active_mask[outside]
+            excess = inf(trial[outside] - faces)
+            if not np.all(np.abs(faces) == 1) or excess > 4 * np.finfo(float).eps:
+                raise Failure("bounds", max_violation=inf(trial) - 1)
+            trial[outside] = faces
+            roundoff_log["components"] += int(outside.sum())
+            roundoff_log["max_excess"] = max(excess, roundoff_log["max_excess"])
     if inf(trial) > 1.0:
         raise Failure("bounds")
     return trial.reshape(v.shape)
@@ -68,7 +81,16 @@ def _attempt(dyn, query, target, initial, lm_steps, endpoint_tol, log):
         if jac is None:
             log["derivative_calls"] += len(commands)
             jac = _endpoint_jacobian(dyn, states, commands)
-        trial = _trial(commands / dyn.limit, residual, jac, damping) * dyn.limit
+        trial = (
+            _trial(
+                commands / dyn.limit,
+                residual,
+                jac,
+                damping,
+                roundoff_log=log.get("active_roundoff"),
+            )
+            * dyn.limit
+        )
         if np.array_equal(trial, commands):
             raise Failure("stalled")
         path, r = evaluate(trial)
@@ -86,7 +108,19 @@ def _attempt(dyn, query, target, initial, lm_steps, endpoint_tol, log):
     raise Failure("lm_steps")
 
 
-def shoot(dyn, query, target, commands, *, key, restarts, lm_steps, endpoint_tol):
+def shoot(
+    dyn,
+    query,
+    target,
+    commands,
+    *,
+    key,
+    restarts,
+    lm_steps,
+    endpoint_tol,
+    action_dim=2,
+    resolve_active_roundoff=False,
+):
     """Return the first bounded chunk meeting the model endpoint tolerance.
 
     Inputs and the returned actions are in physical units. Each restart gets
@@ -94,6 +128,8 @@ def shoot(dyn, query, target, commands, *, key, restarts, lm_steps, endpoint_tol
     expert, then zero, then independent uniform commands from the proposal's
     shared seed. Failures are local to a restart. No suffix, simulator,
     support or policy information participates in restart selection.
+    Panda opts into resolving BVLS active-face roundoff. The default keeps
+    the original planar pushing restart behavior.
     """
     begin = perf_counter()
     query, target, commands = (np.asarray(x, dtype=np.float64) for x in (query, target, commands))
@@ -104,8 +140,12 @@ def shoot(dyn, query, target, commands, *, key, restarts, lm_steps, endpoint_tol
         or query.shape != dyn.scale.shape
     ):
         raise ValueError("Expected full query and target states matching dyn.scale")
-    if commands.ndim != 2 or not len(commands) or commands.shape[1] != 2:
-        raise ValueError("Expected a nonempty (B, 2) expert block")
+    if type(action_dim) is not int or action_dim <= 0:
+        raise ValueError("Expected a positive integer action_dim")
+    if type(resolve_active_roundoff) is not bool:
+        raise ValueError("Expected a Boolean resolve_active_roundoff")
+    if commands.ndim != 2 or not len(commands) or commands.shape[1] != action_dim:
+        raise ValueError(f"Expected a nonempty (B, {action_dim}) expert block")
     if not np.all(np.isfinite(dyn.scale) & (dyn.scale > 0)) or not 0 < dyn.limit < np.inf:
         raise ValueError("Expected positive finite scales and action limit")
     if not all(np.isfinite(x).all() for x in (query, target, commands)):
@@ -139,6 +179,8 @@ def shoot(dyn, query, target, commands, *, key, restarts, lm_steps, endpoint_tol
             accepted_steps=0,
             endpoint_error=None,
         )
+        if resolve_active_roundoff:
+            log["active_roundoff"] = dict(components=0, max_excess=0.0)
         attempts.append(log)
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):

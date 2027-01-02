@@ -1,6 +1,6 @@
 # PandaPickCube · Flow matching baseline
 
-This implements the policy-training part of Experiment 3. It uses native MuJoCo on CPU with the [MuJoCo Playground PandaPickCube scene and control rule](https://github.com/google-deepmind/mujoco_playground/blob/e050fd87b8aefac7dbfd3b725c543c01fe04c5d0/rss2025/mujoco_playground/_src/manipulation/franka_emika_panda/pick.py). The observation, controller, training data and success measures are local choices for a compact demonstration. Differentiable physics and corrective post-training remain future work.
+This implements the policy-training part of Experiment 3. It uses native MuJoCo on CPU with the [MuJoCo Playground PandaPickCube scene and control rule](https://github.com/google-deepmind/mujoco_playground/blob/e050fd87b8aefac7dbfd3b725c543c01fe04c5d0/rss2025/mujoco_playground/_src/manipulation/franka_emika_panda/pick.py). The observation, controller, training data and success measures are local choices for a compact demonstration. The [single-reference research study](panda_study.md) adds an MJX teacher and corrective post-training.
 
 ## Workstation
 
@@ -68,11 +68,9 @@ Use `--workspace playground` on both collection and training to change both dist
 - [flow.py](../experiments/panda/flow.py) fits a conditional velocity MLP to straight lines between Gaussian noise and normalized action sequences. Adam uses 4,000 updates with batch size 256, learning rate 0.001, initialization seed 42 and independent sampling seed 1 by default. Inference integrates from fresh Gaussian noise with 12 Euler steps. This lightweight baseline and the existing Push-T transformer can evolve independently.
 - A lift requires cube center height greater than 10 cm at some point. Delivery requires final Euclidean center error below 4 cm. Both require all cube coordinates within ±1 m and nonnegative height throughout. Mean final distance includes every episode. A successful delivery does not certify orientation or a sustained grasp.
 
-## Future differentiable teacher
+## Differentiable teacher
 
-The [simulator module](../experiments/panda/panda.py) exposes `model`, `reset`, `step`, `observe` and `restore`. Both archives carry `qpos`, `qvel`, `ctrl`, `qacc_warmstart` and the target. Time is the step number times 20 ms. The model has no extra actuator activation state. Preserve the initial cube location and clock when constructing a student input from a restored state.
-
-For step 6, initialize a separate MJX backend explicitly with `impl="jax"`. First audit full 20 ms transitions and directional derivatives in approach, finger closure and sustained grasp. Rebuild expert anchors under that backend. Check actuator bounds, rank, endpoint feasibility and replay fidelity before introducing corrective labels. Freeze a single-reference policy and compare training arms on paired handoffs, including actual two-finger contact and drops. This pilot does not establish backend agreement.
+See the [Experiment 3 runbook](panda_study.md) for the single-reference policy, differentiable physics, replay checks, paired training arms and Peano commands. The baseline above retains its original observation, dataset and score.
 
 ## Updating the deployment copy
 

@@ -73,7 +73,8 @@ def command(root, plan, stage, selection, file, wait):
         cmd.append(f"--gres={info['gres']}")
     if wait:
         cmd.extend(["--kill-on-invalid-dep=yes", "--dependency=afterok:" + ":".join(wait)])
-    return cmd + [str(SCRIPT), str(root), str(file), digest(selection)]
+    script = SCRIPT.with_name("panda.sbatch") if plan["config"]["study"] == "panda" else SCRIPT
+    return cmd + [str(script), str(root), str(file), digest(selection)]
 
 
 def launch(root, plan, done):
@@ -136,24 +137,29 @@ def _check_idle(root, plan):
 
 
 def _environment(plan):
-    if Path.cwd() != ROOT or Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
-        raise ValueError("Submit from the repository root using .venv/bin/python")
+    panda = plan["config"]["study"] == "panda"
+    env = ".venv-panda-mjx" if panda else ".venv"
+    if Path.cwd() != ROOT or Path(sys.prefix).resolve() != (ROOT / env).resolve():
+        raise ValueError(f"Submit from the repository root using {env}/bin/python")
     if os.environ.get("SLURM_JOB_ID"):
         raise ValueError("Submit from the login node outside an existing job")
     if not shutil.which("sbatch") or not shutil.which("squeue"):
         raise ValueError("Load slurm/slurm/25.05 first")
     deps = plan["software"]["dependencies"]
-    if any(not deps[k] for k in ("torch", "pillow", "numpy", "scipy", "matplotlib")):
+    extra = ("jax", "jaxlib", "mujoco", "mujoco-mjx") if panda else ("matplotlib",)
+    if any(not deps[k] for k in ("torch", "pillow", "numpy", "scipy", *extra)):
         raise ValueError("Install the Peano environment before submission")
     if any(s["gpu"] for s in plan["stages"]) and "+cu128" not in deps["torch"]:
         raise ValueError("The GPU profile needs the pinned Torch build for CUDA 12.8")
     preflight(plan["config"]["wandb"])
 
 
-def submit(root, plan=None):
+def submit(root, plan=None, *, through=None):
     resume = plan is None
     if resume:
         plan = state.load(root, check_source=True)
+    if plan["config"]["study"] == "panda" and through is None:
+        raise ValueError("Use experiments.panda.study resume with an explicit --through stage")
     for field in ("retry_from", "parent_from", "refit_from"):
         if field in plan["config"]:
             from .pushing_retry import check_output
@@ -173,12 +179,18 @@ def submit(root, plan=None):
         (root / "logs").mkdir(exist_ok=True)
         done = state.verify(root, plan)
         describe(plan, done)
-        if len(done) == sum(len(s["tasks"]) for s in plan["stages"]):
+        if through is not None:
+            stop = [stage["name"] for stage in plan["stages"]].index(through)
+            plan = dict(plan, stages=plan["stages"][: stop + 1])
+        if all(t["id"] in done for s in plan["stages"] for t in s["tasks"]):
             print("All tasks verified. No jobs submitted.")
             return
         jobs = launch(root, plan, done)
         print("squeue -j " + ",".join(job for stage in jobs.values() for job in stage))
-        print(f"Report after completion: {root / 'report/report.md'}")
+        if through is None:
+            print(f"Report after completion: {root / 'report/report.md'}")
+        else:
+            print(f"Outputs after completion: {root / through}")
 
 
 def status(root, verify):

@@ -302,12 +302,13 @@ The feedback expert held on 74% of the 800 disturbed branches. **All** uses each
 **Question.** Does corrective training help through grasping and lifting when the teacher has privileged differentiable physics?
 
 - [x] **Native MuJoCo demonstration baseline.** Generate 64 successful scripted inverse-kinematics demonstrations in the small workspace. Train and evaluate an FM policy predicting eight actuator targets and executing four. The demonstration uses a lift above 10 cm and final center error below 4 cm. The checked notebook is separate from the single-reference research comparison.
-- [ ] **Differentiable physics.** Set up MJX with the JAX backend, including actuator targets, saturation, internal state and all four substeps per 20 ms command. Rebuild references, compare replay and directional derivatives with finite differences, and measure rank, contact switches and label yield during approach, closure and sustained grasp. Choose B in physical time.
-- [ ] **Single-reference policy study.** Compare frozen FM, equal-update continued BC, CCIL, direct rollout and PATCH. The recovery-map draft names the last four. Specify the CCIL variant before execution. Carry over source duplication, copied targets and shared direct/PATCH proposals when matching the Experiment 2 protocol.
-- [ ] **Paired recovery maps.** Apply lateral disturbances before grasp, during closure and during lift. Track grasp formation, lift, drops and target attainment. The research draft requires the cube center to stay within 3 cm for the final 0.2 s.
+- [x] **Implementation and local integration.** MJX-JAX float64 dynamics include servo targets, saturation, solver state and all four substeps. Local replay, command derivatives, contact, rank, representative solves, tiny FM fits, paired evaluation, videos and reports checked. No policy performance claim follows from the fixture.
+- [ ] **Peano pilot.** Audit native and MJX replay. Inspect directional derivatives at and away from clipping. Review corrective yield and native transfer in approach, closure and lift before training students.
+- [ ] **Single-reference policy study.** Compare frozen FM, equal-update continued BC, CCIL-MS, Direct, PATCH, constrained PATCH, source duplication and copied targets. Include matched PATCH/Direct and constrained PATCH/CCIL-MS training IDs. Five full fits use H=B=8 (160 ms) and K=4 (80 ms).
+- [ ] **Paired recovery maps.** Apply lateral disturbances before grasp, during closure and during lift. Track grasp formation, lift and drops. Score autonomous success within 3 cm of target throughout the last 0.2 s.
 - [ ] **Optional baseline check.** Repeat collection and native FM evaluation in the wider Playground workspace.
 
-[Panda runbook](docs/panda.md) · [Bundled demonstrations](experiments/panda/data/panda.npz) · [Draft protocols](paper/appendix/protocols.tex)
+[Peano study](docs/panda_study.md) · [Native baseline](docs/panda.md) · [Bundled demonstrations](experiments/panda/data/panda.npz) · [Draft protocols](paper/appendix/protocols.tex)
 
 ## 4. Competitive benchmarks
 
