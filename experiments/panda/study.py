@@ -135,17 +135,25 @@ def run(root, config, task):
     """Called by the Peano worker or sequentially by the local runner."""
     from rechunk.recovery.telemetry import session
 
-    from .study_jobs import dispatch
+    if "fixed_source" in config:
+        from .fixed_jobs import dispatch
 
+        # Keep the absolute location of the parent run local to the cluster.
+        source = {k: v for k, v in config["fixed_source"].items() if k != "root"}
+        tracking_config = dict(config, fixed_source=source)
+    else:
+        from .study_jobs import dispatch
+
+        tracking_config = config
+        if task["stage"] != "audit":
+            require_audit(root)
     if inputs() != config["inputs"]:
         raise ValueError("Panda archive changed since planning")
-    if task["stage"] != "audit":
-        require_audit(root)
     out = root / task["id"]
     name = task["id"].replace("/", "-")
     group = f"panda-{config['profile']}-{config['run_id'][:12]}"
     tags = dict(
-        cfg=config,
+        cfg=tracking_config,
         cells={},
         profile=config["profile"],
         seed=task.get("fit", 0),
@@ -155,7 +163,7 @@ def run(root, config, task):
         dispatch(root, config, task, out, log)
 
 
-def local(root, plan, through):
+def local(root, plan, through, *, fixed_gripper=False):
     import torch
 
     torch.set_num_threads(1)
@@ -165,6 +173,8 @@ def local(root, plan, through):
         write_json(root / "plan.json", plan)
     with lock(root):
         plan = state.load(root, check_source=True)
+        if ("fixed_source" in plan["config"]) != fixed_gripper:
+            raise ValueError("Use the original Panda launcher for this output directory")
         if (
             plan["config"]["study"] != "panda"
             or slurm.history(root)
@@ -185,7 +195,8 @@ def local(root, plan, through):
             if stage["name"] == through:
                 break
         state.verify(root, plan)
-        require_audit(root)
+        if not fixed_gripper:
+            require_audit(root)
 
 
 def main():
@@ -230,6 +241,7 @@ def main():
         plan = state.load(root, check_source=True)
         if (
             plan["config"]["study"] != "panda"
+            or "fixed_source" in plan["config"]
             or not (root / "logs").is_dir()
             or plan["config"]["profile"] == "smoke"
         ):

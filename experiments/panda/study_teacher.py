@@ -20,6 +20,8 @@ from rechunk.recovery.bounded import constrained_patch
 from rechunk.recovery.shooting import shoot
 from rechunk.recovery.transport import BoundedSystem, projection
 
+from .fixed_dynamics import ScheduledArm
+
 
 def defaults():
     """JSON-ready numerical settings shared across proposals and methods."""
@@ -68,7 +70,9 @@ def _candidate(system, query, method, key, cfg, begin):
         query,
         system.target * system.dyn.scale,
         system.expert,
-        action_dim=8,
+        action_dim=system.a,
+        step_at=system.dyn.step_at if isinstance(system.dyn, ScheduledArm) else None,
+        restart_width=8,
         resolve_active_roundoff=True,
         key=key,
         restarts=cfg["restarts"],
@@ -93,6 +97,56 @@ def solve(
     clipped or returned as training data. An optional ordinary PATCH result
     is reusable only for constrained PATCH on this identical problem.
     """
+    return _solve(
+        dyn,
+        x0,
+        expert_prefix,
+        proposal_prefix,
+        expert_chunk,
+        method,
+        key,
+        cfg,
+        ordinary=ordinary,
+        fixed_gripper=False,
+    )
+
+
+def solve_fixed(
+    dyn, x0, expert_prefix, proposal_prefix, expert_chunk, method, key, cfg, *, ordinary=None
+):
+    """Solve over the seven arm channels with the demonstrated gripper schedule.
+
+    All arguments and successful actions have the original eight channels.
+    The caller must rebuild the proposal prefix with the demonstrated finger
+    commands before computing the native handoff and invoking this solver.
+    """
+    return _solve(
+        dyn,
+        x0,
+        expert_prefix,
+        proposal_prefix,
+        expert_chunk,
+        method,
+        key,
+        cfg,
+        ordinary=ordinary,
+        fixed_gripper=True,
+    )
+
+
+def _solve(
+    dyn,
+    x0,
+    expert_prefix,
+    proposal_prefix,
+    expert_chunk,
+    method,
+    key,
+    cfg,
+    *,
+    ordinary,
+    fixed_gripper,
+):
     begin = perf_counter()
     if method not in {"lift", "constrained", "direct", "shooting"}:
         raise ValueError(f"Unknown Panda teacher {method!r}")
@@ -118,7 +172,19 @@ def solve(
         getattr(dyn, "ref", None),
         getattr(dyn, "bounds", None),
     )
-    problem_id = digest((x0, p0, p1, expert, chart, cfg["solver"]))
+    identity = (x0, p0, p1, expert, chart, cfg["solver"])
+    problem_id = digest(("fixed_gripper", identity) if fixed_gripper else identity)
+    prefix_dyn = dyn
+    if fixed_gripper:
+        if not np.array_equal(p0[:, 7], p1[:, 7]):
+            raise ValueError("Fixed-gripper proposals must replay the expert finger commands")
+        # Restrict the optimization variables before any Jacobians, ranks
+        # or trust regions are formed. The dropped action coordinates are
+        # constant over the entire homotopy, so contribute zero to both the
+        # rollout displacement and its derivatives.
+        prefix_dyn = ScheduledArm(dyn, p0[:, 7])
+        dyn = ScheduledArm(dyn, expert[:, 7])
+        p0, p1, expert = p0[:, :7], p1[:, :7], expert[:, :7]
     if ordinary is not None:
         if method != "constrained":
             raise ValueError("Only constrained PATCH can share an ordinary lift")
@@ -131,14 +197,16 @@ def solve(
     try:
         with np.errstate(over="raise", divide="raise", invalid="raise"):
             log["model_calls"] += len(p0)
-            anchor = checked(dyn.path(x0, p0))[-1]
+            anchor = checked(prefix_dyn.path(x0, p0))[-1]
             log["model_calls"] += len(p1)
-            query = checked(dyn.path(x0, p1))[-1]
+            query = checked(prefix_dyn.path(x0, p1))[-1]
             # The two prefix states were computed here, so no additional
             # prefix replay is needed to verify external states. Charge the
             # anchor rollout even if the simulator rejects its chart.
             log["model_calls"] += len(expert)
-            system = BoundedSystem(dyn, anchor, query, expert, None, method, opt)
+            system = BoundedSystem(
+                dyn, anchor, query, expert, None, method, opt, prefix_dyn=prefix_dyn
+            )
             system.source = (x0, p0, p1)
             system.log["model_calls"] = log["model_calls"]
             log = system.log
@@ -168,7 +236,7 @@ def solve(
                 raise Failure("endpoint")
             if log["predicted_end_error"] >= log["predicted_miss"] - 1e-10:
                 raise Failure("no_improvement")
-            actions, reason = v.copy(), "ok"
+            actions, reason = (dyn.expand(v) if fixed_gripper else v.copy()), "ok"
     except (Failure, FloatingPointError, np.linalg.LinAlgError) as err:
         reason = err.reason if isinstance(err, Failure) else type(err).__name__
         log["detail"] = failure_detail(err)
@@ -179,7 +247,27 @@ def solve(
                     log.setdefault(field, log["detail"][field])
 
     ok = actions is not None
-    log.pop("trace", None)
+    trace = log.pop("trace", [])
+    if fixed_gripper:
+        rejected = next((r for r in trace if r.get("reason") and not r["accepted"]), None)
+        if rejected is not None:
+            rejected = {
+                k: rejected[k]
+                for k in (
+                    "s",
+                    "end",
+                    "reason",
+                    "detail",
+                    "local_error",
+                    "embedded_error",
+                    "linear_residual",
+                    "rank",
+                    "rank_cutoff",
+                    "spectrum",
+                )
+                if k in rejected
+            }
+        log.update(fixed_gripper=True, free_channels=7, first_rejected_step=rejected)
     log.setdefault("eligible", False)
     log.setdefault("endpoint_error", None)
     log.setdefault("bounded_attempted", False)

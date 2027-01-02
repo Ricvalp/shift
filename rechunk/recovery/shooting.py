@@ -54,7 +54,7 @@ def _trial(v, residual, jac, damping, *, roundoff_log=None):
     return trial.reshape(v.shape)
 
 
-def _attempt(dyn, query, target, initial, lm_steps, endpoint_tol, log):
+def _attempt(dyn, query, target, initial, lm_steps, endpoint_tol, log, *, step_at=None):
     def evaluate(u):
         if inf(u) > dyn.limit:
             raise Failure("bounds")
@@ -63,7 +63,9 @@ def _attempt(dyn, query, target, initial, lm_steps, endpoint_tol, log):
         states[0] = query
         for t, command in enumerate(u):
             log["model_calls"] += 1
-            states[t + 1] = checked(dyn.step(states[t], command))
+            states[t + 1] = checked(
+                dyn.step(states[t], command) if step_at is None else step_at(t, states[t], command)
+            )
         # Match MarkovSystem.validate, including the unwrapped angle.
         residual = checked(states[-1] / dyn.scale - target / dyn.scale)
         return states, residual
@@ -120,6 +122,8 @@ def shoot(
     endpoint_tol,
     action_dim=2,
     resolve_active_roundoff=False,
+    step_at=None,
+    restart_width=None,
 ):
     """Return the first bounded chunk meeting the model endpoint tolerance.
 
@@ -130,6 +134,11 @@ def shoot(
     support or policy information participates in restart selection.
     Panda opts into resolving BVLS active-face roundoff. The default keeps
     the original planar pushing restart behavior.
+
+    With a fixed channel, step_at(t, state, command) replays the exogenous
+    schedule at each trial. The Jacobian must use that same schedule.
+    Draw uniform restarts at the parent width before retaining the leading
+    free controls so a trailing fixed channel preserves the paired draws.
     """
     begin = perf_counter()
     query, target, commands = (np.asarray(x, dtype=np.float64) for x in (query, target, commands))
@@ -142,6 +151,10 @@ def shoot(
         raise ValueError("Expected full query and target states matching dyn.scale")
     if type(action_dim) is not int or action_dim <= 0:
         raise ValueError("Expected a positive integer action_dim")
+    if restart_width is None:
+        restart_width = action_dim
+    if type(restart_width) is not int or restart_width < action_dim:
+        raise ValueError("Restart width must cover every free command channel")
     if type(resolve_active_roundoff) is not bool:
         raise ValueError("Expected a Boolean resolve_active_roundoff")
     if commands.ndim != 2 or not len(commands) or commands.shape[1] != action_dim:
@@ -169,7 +182,8 @@ def shoot(
         elif index == 1:
             name, initial = "zero", np.zeros_like(commands)
         else:
-            name, initial = "uniform", rng.uniform(-dyn.limit, dyn.limit, commands.shape)
+            draw = rng.uniform(-dyn.limit, dyn.limit, (len(commands), restart_width))
+            name, initial = "uniform", draw[:, :action_dim]
         log = dict(
             restart=index,
             initialization=name,
@@ -184,7 +198,9 @@ def shoot(
         attempts.append(log)
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
-                actions = _attempt(dyn, query, target, initial, lm_steps, endpoint_tol, log)
+                actions = _attempt(
+                    dyn, query, target, initial, lm_steps, endpoint_tol, log, step_at=step_at
+                )
         except (Failure, FloatingPointError, np.linalg.LinAlgError) as err:
             log["reason"] = err.reason if isinstance(err, Failure) else type(err).__name__
             log["detail"] = err.details if isinstance(err, Failure) else str(err)

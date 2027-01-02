@@ -56,6 +56,50 @@ head "$r/collection/attempts.csv"
 
 Each method sees all proposals. Review accepted counts by phase, rank and rejection reasons, and native recovery at 80 and 160 ms. If key pools are empty, diagnose the teacher before spending compute on policy training. Means on each method's own accepted set describe different populations. Successful replay and an accepted MJX endpoint alone say little about the policy.
 
+### 2a. Diagnose the pilot with the expert gripper schedule
+
+Use this branch after a completed pilot collection. The pilot at `b8cc842` produced no PATCH, constrained PATCH or Direct labels. CCIL-MS accepted 9 of 24 proposals. **Pause before step 3.** This diagnostic tests whether the teachers can produce usable labels when the demonstrator controls the gripper.
+
+Run once on the Peano login node with the existing Panda environment. Let all jobs using this checkout finish before pulling.
+
+```bash
+cd ~/shift
+module load slurm/slurm/25.05
+git pull --ff-only
+source .venv-panda-mjx/bin/activate
+export WANDB_PROJECT=shift
+
+python -m experiments.panda.fixed_gripper submit \
+  --source runs/peano/panda-pilot \
+  --out runs/peano/panda-fixed-gripper \
+  --wandb online
+```
+
+Use `plan` in place of `submit` for a read-only preview. Submission verifies the pilot audit, dependencies, inputs and collection files. It schedules one reconstruction task, 12 parallel CPU solver tasks and a dependent report. The output directory must be new. The source stays read-only. No policy is trained. W&B groups the tasks under `panda-fixed-gripper-pilot-<run ID prefix>`.
+
+All four teachers reuse the 24 saved proposal IDs and seven arm commands per prefix step. Replay the expert gripper commands for the four prefix steps and eight correction steps. Recompute the native handoff and unchanged-action baseline for each prefix. Each teacher optimizes 56 arm variables. CCIL-MS keeps the original arm restart draws. The original command limits, solver budgets and scaled endpoint tolerance of 0.0001 apply. Replay every accepted chunk with the full eight-input MJX simulator and check all 53 state coordinates, including the gripper and solver warm start.
+
+After the jobs finish, run the following in the same environment.
+
+```bash
+d=runs/peano/panda-fixed-gripper
+python -m experiments.panda.fixed_gripper status --out "$d" --verify
+cat "$d/report/report.md"
+```
+
+Expect 14 completed tasks. If a job failed, inspect the logs and wait for the remaining jobs to exit. Use `python -m experiments.panda.fixed_gripper resume --out "$d"` to submit pending work with the same checkout and environment.
+
+Read the accepted and shared label counts first, then the native recovery gains at steps 4 and 8. The comparison changes both the handoff and the correction variables. It cannot isolate gripper clipping as a cause or establish policy success.
+
+| Output under the diagnostic directory | Interpretation |
+|---|---|
+| `inputs/s4320/handoffs.csv` | Change in gripper commands, achieved gripper shifts and distance between cube centers at handoff |
+| `report/comparison.csv`, `report/decisions.csv` | All 24 proposals per teacher, paired gains and losses, rejection reasons and first rejected integration trials where recorded |
+| `report/initial.csv`, `report/initial.json` | PATCH tangent at s = 0 for each prefix direction, with singular values after metric whitening and scaled residuals by state group. Ratios above one exceed the compatibility tolerance. Rank rejection can preclude a residual. |
+| `report/transfer.csv`, `report/pools.csv` | Native gains on accepted and common IDs, and available matched teacher pools |
+
+Review these outputs before deciding on training. The diagnostic has no student stage. The original study pins its checkout and environment. Resuming the original pilot after this pull would require restoring its original version.
+
 ### 3. Train and evaluate all students
 
 ```bash

@@ -112,9 +112,15 @@ class MarkovSystem:
         source=None,
         *,
         state_weights=None,
+        prefix_dyn=None,
     ):
         self.ad = self
         self.dyn = dyn
+        # A prescribed exogenous input can have a different schedule in
+        # the prefix and correction. Both maps use the same physical units.
+        self.prefix_dyn = dyn if prefix_dyn is None else prefix_dyn
+        if self.prefix_dyn.limit != dyn.limit:
+            raise ValueError("Prefix and correction must share the same command limit")
         self.start = np.asarray(anchor)
         self.delta = np.asarray(query) - anchor
         self.source = source
@@ -140,7 +146,7 @@ class MarkovSystem:
             for u, x in ((p0, anchor), (p1, query)):
                 self.require_bounds(u / dyn.limit)
                 self.log["model_calls"] += len(u)
-                if inf(dyn.path(x0, u)[-1] - x) > 1e-10:
+                if inf(self.prefix_dyn.path(x0, u)[-1] - x) > 1e-10:
                     raise ValueError("Inconsistent start or prefix for transport")
         self.prev_rank = None
         self.samples = []
@@ -163,13 +169,13 @@ class MarkovSystem:
         x0, p0, p1 = self.source
         du = p1 - p0
         u = p0 if s == 0 else p1 if s == 1 else p0 + s * du
-        states = self.dyn.path(x0, u)
+        states = self.prefix_dyn.path(x0, u)
         self.log["model_calls"] += len(u)
         h = s, states[-1]
         if not tangent:
             return h
         self.log["derivative_calls"] += len(u)
-        Fx, Fu = self.dyn.jac(states[:-1], u)
+        Fx, Fu = self.prefix_dyn.jac(states[:-1], u)
         dh = np.zeros(self.d)
         for A, B, dp in zip(Fx, Fu, du, strict=True):
             dh = A @ dh + B @ dp

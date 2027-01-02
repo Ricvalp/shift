@@ -34,7 +34,11 @@ def physical(m, ref, dyn, t, prefix, actions):
     return errors
 
 
-def attempt(m, ref, dyn, row, methods, settings):
+def attempt(m, ref, dyn, row, methods, settings, *, fixed_gripper=False):
+    if fixed_gripper:
+        from .study_teacher import solve_fixed as solver
+    else:
+        solver = solve
     t, q = row["t"], row["q"]
     prefix = np.asarray(row["prefix"])
     expert = ref["u"][q : q + B]
@@ -43,7 +47,7 @@ def attempt(m, ref, dyn, row, methods, settings):
     results = {}
     ordinary = None
     for method in methods:
-        result = solve(
+        result = solver(
             dyn, x, ref["u"][t:q], prefix, expert, method, key, settings, ordinary=ordinary
         )
         if method == "lift":
@@ -53,6 +57,8 @@ def attempt(m, ref, dyn, row, methods, settings):
             u = result.u
             if u.shape != (B, 8) or not np.all(np.abs(u) <= 1):
                 raise ValueError("Invalid accepted Panda commands")
+            if fixed_gripper and not np.array_equal(u[:, 7], expert[:, 7]):
+                raise ValueError("Correction changed the fixed finger schedule")
             goal = dyn.path(x, ref["u"][t : q + B])[-1]
             terminal = dyn.path(x, np.vstack((prefix, u)))[-1]
             residual = np.max(np.abs(dyn.residual(terminal, goal)))
@@ -69,14 +75,19 @@ def attempt(m, ref, dyn, row, methods, settings):
     return dict(proposal=digest(row), results=results)
 
 
-def generate(root, cfg, task, out, log, m, ref, dyn):
-    bank = read_json(root / f"base/s{task['fit']}/proposals.json")
+def _bank(root, cfg, fit):
+    stage = "inputs" if "fixed_source" in cfg else "base"
+    return read_json(root / f"{stage}/s{fit}/proposals.json")
+
+
+def generate(root, cfg, task, out, log, m, ref, dyn, *, candidate=attempt):
+    bank = _bank(root, cfg, task["fit"])
     rows = bank[task["shard"] :: cfg["shards"]]
     methods = FAMILIES[task["family"]]
     journal = Journal(out / "candidates.jsonl")
     for row in rows:
         record = journal.get(
-            row["id"], lambda row=row: attempt(m, ref, dyn, row, methods, cfg["teacher"])
+            row["id"], lambda row=row: candidate(m, ref, dyn, row, methods, cfg["teacher"])
         )
         if record["proposal"] != digest(row):
             raise ValueError("Changed Panda proposal")
@@ -95,7 +106,7 @@ def generate(root, cfg, task, out, log, m, ref, dyn):
 
 def bank_from_shards(root, cfg, fit):
     """The same complete set of proposals must be present in every method."""
-    bank = read_json(root / f"base/s{fit}/proposals.json")
+    bank = _bank(root, cfg, fit)
     by_id = {row["id"]: row for row in bank}
     if not bank or len(by_id) != len(bank):
         raise ValueError("Empty or duplicated proposal IDs")
@@ -227,13 +238,17 @@ def prepare(m, ref, fit, net, cfg):
     # Physical scoring needs only the NumPy chart. The base worker must not
     # create a JAX runtime alongside CUDA.
     chart = Chart(m, native(m, ref, 0))
-    for row in bank:
-        t, q, u = row["t"], row["q"], row["prefix"]
-        state = policy.make_handoff(m, ref, t, u)
-        row.update(
-            state=state,
-            obs=policy.observation(ref, q, state),
-            shift_mm=gripper_shift(m, ref, q, state),
-            unchanged=physical(m, ref, chart, t, u, ref["u"][q : q + B]),
-        )
-    return bank
+    return [observe(m, ref, chart, row) for row in bank]
+
+
+def observe(m, ref, chart, row):
+    """Measure a proposal and its uncorrected baseline using its actual prefix."""
+    t, q, u = row["t"], row["q"], row["prefix"]
+    state = policy.make_handoff(m, ref, t, u)
+    return dict(
+        row,
+        state=state,
+        obs=policy.observation(ref, q, state),
+        shift_mm=gripper_shift(m, ref, q, state),
+        unchanged=physical(m, ref, chart, t, u, ref["u"][q : q + B]),
+    )
