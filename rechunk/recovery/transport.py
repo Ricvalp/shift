@@ -17,6 +17,7 @@ from ..geometry.direct import stationarity
 from ..geometry.linear import Factor, Failure, checked, inf
 from ..geometry.options import Options
 from ..geometry.solver import Result
+from .bounded import _faces, constrained_patch
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,7 @@ class MarkovSystem:
             x0, p0, p1 = source
             for u, x in ((p0, anchor), (p1, query)):
                 self.require_bounds(u / dyn.limit)
+                self.log["model_calls"] += len(u)
                 if inf(dyn.path(x0, u)[-1] - x) > 1e-10:
                     raise ValueError("Inconsistent start or prefix for transport")
         self.prev_rank = None
@@ -254,6 +256,32 @@ class MarkovSystem:
             self.samples.append(dict(s=s, u=u * self.dyn.limit))
 
 
+class BoundedSystem(MarkovSystem):
+    """Keep the original action scaling, source path, drift and endpoint."""
+
+    @property
+    def C(self):
+        return self.dyn.limit
+
+    def box(self):
+        cap = np.ones(self.expert.size)
+        return -cap, cap
+
+    def prefix(self, s, tangent=False):
+        self.last_s = s
+        return super().prefix(s, tangent)
+
+    def require_bounds(self, v):
+        super().require_bounds(v)
+        # The final successful bounds check of an accepted smooth trial
+        # is at its endpoint, including any accepted nonlinear repair.
+        trace = self.log.get("trace")
+        if trace and not self.log["bounded_attempted"] and not trace[-1]["accepted"]:
+            trace[-1].update(
+                end_faces=sorted(_faces(self, v)), slack=self.C - self.dyn.limit * inf(v)
+            )
+
+
 def projection(system):
     """Minimize actual rollout displacement. Check all rows and box-aware KKT."""
     h = system.prefix(1.0)
@@ -317,13 +345,14 @@ def correct(
     options=_DEFAULT_OPTIONS,
     state_weights=None,
 ):
-    if method not in {"direct", "fixed", "lift"}:
+    if method not in {"direct", "fixed", "lift", "constrained"}:
         raise ValueError(method)
     begin = perf_counter()
     log = {}
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
-            system = MarkovSystem(
+            adapter = BoundedSystem if method == "constrained" else MarkovSystem
+            system = adapter(
                 dyn,
                 anchor,
                 query,
@@ -335,7 +364,12 @@ def correct(
                 state_weights=state_weights,
             )
             log = system.log
-            v = projection(system) if method == "direct" else continuation(system, None)
+            if method == "constrained":
+                v = constrained_patch(system, begin)
+            elif method == "direct":
+                v = projection(system)
+            else:
+                v = continuation(system, None)
             actions = checked(v * dyn.limit)
             reason = "ok"
     except (Failure, FloatingPointError, np.linalg.LinAlgError) as err:

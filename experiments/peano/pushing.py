@@ -10,6 +10,8 @@ from pathlib import Path
 
 from rechunk.io import read_json, write_json
 
+from . import pushing_bounds as bounds
+
 KINDS = ("exact", "standard", "multistep")
 GEOMETRIES = ("standard", "pose", "rotation", "replan")
 CONFIRM_OFFSETS = (-0.075, -0.045, -0.015, 0.0, 0.015, 0.045, 0.075)
@@ -53,6 +55,10 @@ def settings(config):
     cfg = cli.resolve(args, pushing)
     cfg["K"] = 8 if config["study"] == "k8" else 4
     cfg["kinds"] = [kind for kind in config["kinds"] if kind != "exact"]
+    if "pulses_mm" in config:
+        cfg.update(B=16, pulses_mm=config["pulses_mm"])
+        if cfg["H"] != cfg["B"] or cfg["train_pulse"] != bounds.PULSES[0] / 1000:
+            raise ValueError("Changed pushing disturbance control or prediction horizon")
     if config.get("intermediate"):
         cfg["intermediate"] = True
         if max(cfg["train_times"]) + 2 * cfg["K"] + cfg["H"] > pushing.STEPS:
@@ -67,12 +73,16 @@ def settings(config):
     return cfg
 
 
-def _teacher_id(fit, kind, b, geometry, method, shard):
+def _teacher_id(fit, kind, b, geometry, method, shard, pulse_mm=None):
     metric = geometry if method in ("direct", "lift") else "standard"
+    if pulse_mm is not None:
+        metric += f"/r{pulse_mm:03d}"
     return f"teacher/s{fit}/{kind}/b{b}/{metric}/{method}/{shard:03d}"
 
 
 def _required(method, policy):
+    if policy in bounds.POOLS:
+        return bounds.POOLS[policy][1]
     if policy in ("Matched PATCH", "Matched shooting"):
         return ("lift", "shooting")
     if policy in ("Paired lift", "Paired direct"):
@@ -82,12 +92,14 @@ def _required(method, policy):
     return (method,)
 
 
-def _student(fit, kind, b, geometry, method, policy, shards, supervision=None):
+def _student(fit, kind, b, geometry, method, policy, shards, supervision=None, *, pulse_mm=None):
     slug = policy.lower().replace(" ", "-")
+    if pulse_mm is not None:
+        slug = f"r{pulse_mm:03d}/{slug}"
     if supervision:
         slug += "-" + supervision
     deps = [
-        _teacher_id(fit, kind, b, geometry, source, i)
+        _teacher_id(fit, kind, b, geometry, source, i, pulse_mm)
         for source in _required(method, policy)
         for i in range(shards)
     ]
@@ -101,6 +113,7 @@ def _student(fit, kind, b, geometry, method, policy, shards, supervision=None):
         "geometry": geometry,
         "method": method,
         "policy": policy,
+        **({"pulse_mm": pulse_mm} if pulse_mm is not None else {}),
         **({"supervision": supervision} if supervision else {}),
     }
 
@@ -117,6 +130,7 @@ def stages(
     confirm: bool = False,
     shooting_horizon: int | None = None,
     intermediate: bool = False,
+    pulses_mm: list[int] | None = None,
 ) -> list[dict]:
     """The proposal index, never its assigned process, determines each random draw."""
     from rechunk.recovery.cli import PILOT, PUSHING
@@ -134,6 +148,19 @@ def stages(
         raise ValueError("Choose B from 8, 12 and 16")
     if intermediate and (study != "pushing" or tuple(geometries) != ("standard",)):
         raise ValueError("Study intermediate supervision at K=4 with standard geometry")
+    if pulses_mm is not None and (
+        study != "pushing"
+        or intermediate
+        or confirm
+        or tuple(kinds) != ("exact",)
+        or tuple(geometries) != ("standard",)
+        or tuple(horizons) != (16,)
+        or tuple(pulses_mm) != bounds.PULSES
+        or any(type(r) is not int for r in pulses_mm)
+    ):
+        raise ValueError(
+            "Constrained pushing requires exact dynamics, standard geometry, B=16 and fixed radii"
+        )
     if shooting_horizon is not None and (not confirm or shooting_horizon not in (8, 12, 16)):
         raise ValueError("A separate shooting horizon is only available for confirmation")
     if confirm and (
@@ -171,6 +198,27 @@ def stages(
                 )
         for method, policy in (("base", "Base"), ("continued", "Continued BC")):
             policies.append(_student(fit, "shared", 0, "standard", method, policy, shards))
+        if pulses_mm:
+            for i, method, radius in product(range(shards), bounds.PRIMARY, pulses_mm):
+                teachers.append(
+                    {
+                        "stage": "teacher",
+                        "id": _teacher_id(fit, "exact", 16, "standard", method, i, radius),
+                        "seed": fit,
+                        "kind": "exact",
+                        "B": 16,
+                        "geometry": "standard",
+                        "method": method,
+                        "shard": i,
+                        "pulse_mm": radius,
+                        "depends": [base_id(fit)],
+                    }
+                )
+            for radius, (policy, (method, _)) in product(pulses_mm, bounds.POOLS.items()):
+                policies.append(
+                    _student(fit, "exact", 16, "standard", method, policy, shards, pulse_mm=radius)
+                )
+            continue
         lengths = list(horizons)
         if shooting_horizon is not None and shooting_horizon not in lengths:
             lengths.append(shooting_horizon)
@@ -227,6 +275,7 @@ def graph(config):
         confirm=config.get("confirm", False),
         shooting_horizon=config.get("shooting_horizon"),
         intermediate=config.get("intermediate", False),
+        pulses_mm=config.get("pulses_mm"),
     )
 
 
@@ -241,6 +290,9 @@ def run(root: Path, config: dict, task: dict) -> None:
     if task.get("B"):
         cfg["B"] = task["B"]
         cfg["geometry"] = task["geometry"]
+    if "pulse_mm" in task:
+        cfg["pulse_mm"] = task["pulse_mm"]
+        cfg["train_pulse"] = task["pulse_mm"] / 1000
     out = root / task["id"]
     stage = task["stage"]
     name = task["id"].replace("/", "-")
@@ -277,4 +329,6 @@ def run(root: Path, config: dict, task: dict) -> None:
 
 def tracking_group(config):
     suffix = "-intermediate" if config.get("intermediate") else ""
+    if "pulses_mm" in config:
+        suffix = "-constrained"
     return f"peano-{config['study']}{suffix}-{config['run_id'][:12]}"

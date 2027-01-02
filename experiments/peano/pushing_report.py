@@ -13,7 +13,7 @@ from rechunk.recovery import telemetry
 from rechunk.recovery.pushing import ACTION_LIMIT
 from rechunk.recovery.pushing_comparison import teacher_comparison
 
-from . import pushing, pushing_windows
+from . import pushing, pushing_bounds, pushing_windows
 
 NAMES = {
     "ReCHUNK": "PATCH",
@@ -51,6 +51,7 @@ def _audits(root, tasks, bank):
                     or row["method"] != key[-1]
                     or row["condition"] != bank[i]["condition"]
                     or int(row["time"]) != bank[i]["time"]
+                    or ("pulse_mm" in task and int(row["pulse_mm"]) != task["pulse_mm"])
                 ):
                     raise ValueError(f"Incorrect or duplicate teacher proposal {i} for {key}")
                 for field in ("accepted", "improved_at_k", "helped"):
@@ -80,14 +81,19 @@ def _cohort(folder, task, audits):
     cohort = read_json(folder / "cohort.json")
     policy = task["policy"]
     methods = pushing._required(task["method"], policy)
-    sets = []
+    accepted = {}
     for m in methods:
         geom = task["geometry"] if m in ("lift", "direct") else "standard"
         rows = audits[task["kind"], task["B"], geom, m]
-        sets.append({i for i, row in rows.items() if row["accepted"]})
-    ids = sorted(set.intersection(*sets)) if sets else []
+        accepted[m] = {i for i, row in rows.items() if row["accepted"]}
+    if "pulse_mm" in task:
+        ids = pushing_bounds.select_ids(task, accepted)
+    else:
+        ids = sorted(set.intersection(*accepted.values())) if accepted else []
     fallback = bool(methods and not ids)
     expected = {"policy": policy, "ids": ids, "fallback": fallback}
+    if "pulse_mm" in task:
+        expected["pulse_mm"] = task["pulse_mm"]
     if "supervision" in task:
         expected.update(supervision=task["supervision"], windows=2 * len(ids))
     if cohort != expected:
@@ -95,7 +101,7 @@ def _cohort(folder, task, audits):
     return ids, fallback
 
 
-def _scores(folder, policy, groups, expert, goal, count, fallback, mode=None):
+def _scores(folder, policy, groups, expert, goal, count, fallback, mode=None, *, pulse_mm=None):
     """Check row identity, handoff states and success labels against every archived trace."""
     splits = defaultdict(list)
     with (folder / "evaluation.csv").open() as f:
@@ -121,6 +127,7 @@ def _scores(folder, policy, groups, expert, goal, count, fallback, mode=None):
                     not s
                     or (int(s["group"]), int(s["row"]), int(s["handoff_step"])) != (group, i, q)
                     or s["policy"] != policy
+                    or s.get("pulse_mm") != (None if pulse_mm is None else str(pulse_mm))
                     or s.get("supervision") != mode
                     or s["type"] != row["type"]
                     or s["phase"] != row["phase"]
@@ -277,6 +284,8 @@ def _summary(rows, seeds, contrast=False, *, effects=False):
     from scipy.stats import t
 
     fields = ["kind", "B", "geometry"]
+    if rows and "pulse_mm" in rows[0]:
+        fields.append("pulse_mm")
     if effects:
         contrast = True
         fields.extend(("pool", "effect", "split"))
@@ -457,6 +466,10 @@ def _text(config, summary, deltas, effects=(), eligibility=()):
 
 
 def run(root, config, task):
+    if "pulses_mm" in config:
+        from . import pushing_bounds_report
+
+        return pushing_bounds_report.run(root, config, task)
     out = root / task["id"]
     cfg = pushing.settings(config)
     stages = {s["name"]: s["tasks"] for s in pushing.graph(config)}

@@ -39,6 +39,8 @@ def _unique(values, what):
 
 def configuration(a):
     confirm = a.confirm
+    if a.constrained and (a.study != "pushing" or a.intermediate or confirm):
+        raise ValueError("--constrained is a separate pushing study at K=4")
     if a.intermediate and a.study != "pushing":
         raise ValueError("--intermediate requires pushing with K=4")
     if confirm and (a.study != "pushing" or a.profile != "full"):
@@ -77,8 +79,13 @@ def configuration(a):
         k8 = a.study == "k8"
         if a.intermediate:
             cfg["intermediate"] = True
-        default_lengths = [8] if k8 else [16] if a.intermediate else [8, 16]
-        default_metrics = ["standard"] if k8 or a.intermediate else GEOMETRIES
+        if a.constrained:
+            from .pushing_bounds import PULSES
+
+            cfg["pulses_mm"] = list(PULSES)
+        single = a.intermediate or a.constrained
+        default_lengths = [8] if k8 else [16] if single else [8, 16]
+        default_metrics = ["standard"] if k8 or single else GEOMETRIES
         cfg.update(
             kinds=_unique(a.kinds or (KINDS if k8 or confirm else ["exact"]), "dynamics"),
             horizons=_unique(a.horizons or default_lengths, "horizons"),

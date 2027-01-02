@@ -111,7 +111,7 @@ python -m experiments.peano submit k8 --profile full \
 
 ## Intermediate supervision
 
-The [next 1B comparison](peano_pushing.md#intermediate-supervision) keeps exact dynamics, standard geometry, H=B=16 and K=4. It generates both arms together in a fresh directory. Leave the existing development directory intact. The pilot has eight Slurm array elements, the five-seed run has 33. At most four elements from an array run at once with these commands.
+The [intermediate supervision comparison](peano_pushing.md#intermediate-supervision) keeps exact dynamics, standard geometry, H=B=16 and K=4. It generates both arms together in a fresh directory. Leave the existing development directory intact. The pilot has eight Slurm array elements, the five-seed run has 33. At most four elements from an array run at once with these commands.
 
 On the workstation, the focused user-run physics check is `.venv/bin/python -m pytest -q scientific_checks/test_pushing_geometry.py -k intermediate`.
 
@@ -153,6 +153,58 @@ python -m experiments.peano status "$run" --verify && cat "$run/report/report.md
 
 Use the [resume procedure](#3-monitor-verify-and-resume) for interruptions. A completed run can still be checked with `status --verify` after a source update. To resume an older run, first restore its original checkout and package versions.
 
+## Constrained pushing
+
+The [next 1B study](peano_pushing.md#constrained-pushing) compares ordinary PATCH, constrained PATCH and CCIL-MS at three training disturbance radii. It reuses the initial-state supervision from development. The pilot takes 13 Slurm array elements, the five paired fits take 55. Each student element trains or evaluates up to four policies on one H200. These commands cap simultaneous elements at four per array. Each stage waits for the previous one.
+
+Run the new numerical checks on the workstation. These include two active velocity bounds with a known solution, an infeasible endpoint, contact derivatives and solver costs.
+
+```bash
+.venv/bin/python -m pytest -q scientific_checks/test_pushing_constrained.py
+```
+
+On Peano, update the checkout after prior jobs finish. Use a fresh directory for each study.
+
+```bash
+cd "$HOME/shift"
+git pull --ff-only --no-recurse-submodules origin master
+module load slurm/slurm/25.05
+source .venv/bin/activate
+export WANDB_PROJECT=shift
+
+python -m experiments.peano submit pushing --constrained \
+  --profile pilot --max-parallel 4 --wandb online \
+  --out runs/peano/pushing-constrained-pilot
+```
+
+When the pilot finishes, verify the artifacts and read the report.
+
+```bash
+pilot=runs/peano/pushing-constrained-pilot
+python -m experiments.peano status "$pilot" --verify && cat "$pilot/report/report.md"
+cat "$pilot/report/pulses.csv"
+cat "$pilot/report/rejections.csv"
+```
+
+Expect 32 controlled policy rows in `summary.csv` with 81 trials per fit, three paired contact clips and 24 proposals per teacher and radius. Review clipping, ordinary bound failures, retries, rejection reasons and BC fallbacks. If the pilot never encounters a bound, the numerical tests provide a separate check of that branch. Keep all three radii in the full study regardless of their ordering in the pilot.
+
+After review, submit the full study on Peano.
+
+```bash
+python -m experiments.peano submit pushing --constrained \
+  --profile full --max-parallel 4 --wandb online \
+  --out runs/peano/pushing-constrained
+```
+
+When the full study finishes, verify all five fits.
+
+```bash
+run=runs/peano/pushing-constrained
+python -m experiments.peano status "$run" --verify && cat "$run/report/report.md"
+```
+
+Use the [resume procedure](#3-monitor-verify-and-resume) for interruptions. Preserve the same checkout and environment until the run completes.
+
 ## 5. Confirm separately
 
 Freeze the analysis before looking at new confirmation outcomes. For pendulum, submit the [five independent banks](peano_pendulum.md) and use the documented `pendulum_combine` command. The primary evidence is the paired difference across banks. The development bank stays out.
@@ -164,7 +216,7 @@ python -m experiments.peano plan pushing --profile full --confirm \
   --geometries rotation --horizons 16 --shooting-horizon 8 --wandb online
 ```
 
-Confirmation uses five fresh fit seeds, 49 fresh offsets per phase, a separate zero control and three dynamics conditions. The [pushing guide](peano_pushing.md) describes the matched comparisons and independent baseline tuning. Additional interventions in the [research plan](experiment_plan.md), including 128-step pendulum recovery, longer pushing predictions and constrained pushing, remain later studies.
+Confirmation uses five fresh fit seeds, 49 fresh offsets per phase, a separate zero control and three dynamics conditions. The [pushing guide](peano_pushing.md) describes the matched comparisons and independent baseline tuning. Additional interventions in the [research plan](experiment_plan.md), including 128-step pendulum recovery and longer pushing predictions, remain later studies. Confirmation of a constrained solver or new disturbance radius would need its own locked protocol.
 
 ## Resource controls
 

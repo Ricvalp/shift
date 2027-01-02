@@ -31,6 +31,11 @@ def parser():
         p.add_argument("--data-seed", type=int, help="Pendulum dataset seed, independent of fits")
         p.add_argument("--confirm", action="store_true", help="Locked, held-out pushing evaluation")
         p.add_argument(
+            "--constrained",
+            action="store_true",
+            help="Pushing: compare constrained PATCH, PATCH and CCIL-MS at three training radii",
+        )
+        p.add_argument(
             "--intermediate",
             action="store_true",
             help="Pushing: compare repeating the initial correction with teaching the next replan",

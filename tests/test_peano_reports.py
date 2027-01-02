@@ -334,3 +334,211 @@ def test_summary_uses_paired_fits_and_checks_missing_fit():
     assert "0/1" in pushing_report._text(
         {"profile": "pilot", "seeds": [1], "confirm": False}, [], [row]
     )
+
+
+def _invented_bounds_archive(root):
+    """Populate only files consumed by the constrained report. No plant or policy."""
+    from experiments.peano import pushing_bounds as bounds
+    from experiments.peano.pushing_coverage import BENEFITS
+    from rechunk.io import digest
+
+    config = {
+        "study": "pushing",
+        "profile": "pilot",
+        "seeds": [1, 2],
+        "kinds": ["exact"],
+        "geometries": ["standard"],
+        "horizons": [16],
+        "shards": 1,
+        "wandb": "disabled",
+        "run_id": "fictional",
+        "pulses_mm": list(bounds.PULSES),
+    }
+    cfg = pushing.settings(config)
+    groups = _groups(cfg)
+    stages = {s["name"]: s["tasks"] for s in pushing.graph(config)}
+    for seed in config["seeds"]:
+        base = root / pushing.base_id(seed)
+        base.mkdir(parents=True)
+        np.savez(
+            base / "data.npz", x=np.zeros((1, 97, 8)), u=np.zeros((1, 96, 2)), goal=np.zeros(3)
+        )
+        write_json(base / "handoffs.json", groups)
+        for radius in bounds.PULSES:
+            bank = []
+            for t, draw, condition in product(
+                cfg["train_times"], range(cfg["draws"]), ("natural", "assisted")
+            ):
+                u = np.zeros((4, 2))
+                if condition == "assisted":
+                    u[:, 0] = radius / 2000
+                bank.append(
+                    dict(
+                        id=len(bank), time=t, draw=draw, condition=condition, requested=u, prefix=u
+                    )
+                )
+            write_json(base / bounds.bank_name(radius), bank)
+            for task in stages["teacher"]:
+                if task["seed"] != seed or task["pulse_mm"] != radius:
+                    continue
+                method = task["method"]
+                folder = root / task["id"]
+                journal = Journal(folder / "candidates.jsonl")
+                audits = []
+                for item in bank:
+                    assisted = item["condition"] == "assisted"
+                    retry = assisted and method == "constrained"
+                    # At 80 mm/s seed 2 has no shooting labels, so shared and
+                    # equal-count pools must also have empty-pool fallbacks.
+                    empty = radius == 80 and seed == 2 and method == "shooting"
+                    ok = not empty and (not assisted or method != "lift")
+                    fields = dict(
+                        id=item["id"],
+                        time=item["time"],
+                        condition=item["condition"],
+                        pulse_mm=radius,
+                        method=method,
+                        accepted=ok,
+                        proposal_digest=digest((radius, item)),
+                        reason="ok" if ok else "bounds",
+                    )
+                    label = dict(
+                        **fields,
+                        geometry="standard",
+                        query=np.full(8, item["id"]),
+                        actions=np.zeros((16, 2)),
+                        diagnostics=dict(bounded_attempted=retry, active_bounds=0, active_tol=1e-8),
+                        endpoint_error=0,
+                    )
+                    journal.get(f"{method}-{item['id']}", lambda label=label: label)
+                    audits.append(
+                        dict(
+                            **fields,
+                            solver_seconds=1,
+                            model_calls=1,
+                            derivative_calls=1,
+                            bounded_attempted=retry,
+                            active_bounds=0,
+                            improved_at_k=ok,
+                            helped=ok,
+                            **{k: int(ok) for k in BENEFITS},
+                        )
+                    )
+                write_csv(folder / "physical.csv", audits)
+
+        for task in stages["student"]:
+            if task["seed"] != seed:
+                continue
+            folder, name = root / task["id"], task["policy"]
+            radius = task.get("pulse_mm")
+            ids = []
+            if radius:
+                accepted = {
+                    "lift": set(range(0, 24, 2)),
+                    "constrained": set(range(24)),
+                    "shooting": set() if seed == 2 and radius == 80 else set(range(24)),
+                }
+                ids = bounds.select_ids(task, {m: accepted[m] for m in bounds.POOLS[name][1]})
+            fallback = bool(radius and not ids)
+            cohort = dict(policy=name, ids=ids, fallback=fallback)
+            if radius:
+                cohort["pulse_mm"] = radius
+            write_json(folder / "cohort.json", cohort)
+            if ids:
+                np.savez(
+                    folder / "windows.npz",
+                    ids=ids,
+                    x=np.repeat(np.array(ids)[:, None], 8, 1),
+                    u=np.zeros((len(ids), 16, 2)),
+                )
+            events = []
+            for group, (_, q, rows) in enumerate(groups):
+                states = np.zeros((len(rows), 97 - q, 8))
+                miss = name == "Constrained PATCH" and radius == 50 and seed == 2
+                if miss:
+                    states[:, -1, 4] = 0.25
+                np.savez(
+                    folder / f"eval-{group}.npz",
+                    x=states,
+                    u=np.zeros((len(rows), 96 - q, 2)),
+                    goal=np.zeros(3),
+                )
+                for i, row in enumerate(rows):
+                    events.append(
+                        dict(
+                            row,
+                            group=group,
+                            row=i,
+                            handoff_step=q,
+                            policy=name,
+                            **({"pulse_mm": radius} if radius else {}),
+                            success=True,
+                            final_success=not miss,
+                            distinct_labels=len(ids),
+                            fallback=fallback,
+                        )
+                    )
+            write_csv(folder / "evaluation.csv", events)
+    return config, stages
+
+
+def test_constrained_report_verifies_all_radii_and_pairs(tmp_path, monkeypatch):
+    from experiments.peano import pushing_bounds_report as report
+    from rechunk.recovery import telemetry
+
+    config, stages = _invented_bounds_archive(tmp_path)
+    task = stages["report"][0]
+    clips = {}
+    monkeypatch.setattr(
+        telemetry.Logger, "movie", lambda self, key, tracks, **kw: clips.update({key: tracks})
+    )
+    monkeypatch.setattr(report, "write_gallery", lambda *a: None)
+    pushing_report.run(tmp_path, config, task)
+    out = tmp_path / "report"
+    assert set(clips) == {"contact-r025-s1", "contact-r050-s1", "contact-r080-s1"}
+    assert all(len(tracks) == 4 for tracks in clips.values())
+    assert len(_read(out / "pulses.csv")) == 6
+    assert len(_read(out / "coverage.csv")) == 54
+    assert len(_read(out / "overlap.csv")) == 54
+    assert len([r for r in _read(out / "summary.csv") if r["split"] == "controlled"]) == 32
+    deltas = {
+        (r["pulse_mm"], r["policy"], r["comparator"]): r
+        for r in _read(out / "deltas.csv")
+        if r["split"] == "controlled"
+    }
+    assert len(deltas) == 39
+    for comparator in ("CCIL-MS", "PATCH", "Continued BC", "Constrained PATCH at 25 mm/s"):
+        row = deltas["50", "Constrained PATCH", comparator]
+        assert float(row["delta_final_success_pp"]) == -50
+        assert float(row["delta_success_pp"]) == 0
+    assert deltas["80", "Constrained PATCH", "CCIL-MS"]["excluded_seeds"] == "[2]"
+    assert deltas["80", "Equal Constrained PATCH", "Equal PATCH"]["fits"] == "1"
+    assert deltas["80", "Constrained PATCH", "PATCH"]["fits"] == "2"
+    assert "| 50 | Constrained PATCH | 24 / 24 | 24 / 24 | 0 |" in (out / "report.md").read_text()
+    keys = [
+        k for line in (out / "metrics.jsonl").read_text().splitlines() for k in json.loads(line)
+    ]
+    assert len(keys) == len(set(keys))
+    assert "coverage/r050/s2/assisted/constrained/bounded_accepted" in keys
+
+    folder = next(tmp_path / t["id"] for t in stages["student"] if t["policy"] == "PATCH")
+    trials = _read(folder / "evaluation.csv")
+    radius = trials[0]["pulse_mm"]
+    trials[0]["pulse_mm"] = "999"
+    write_csv(folder / "evaluation.csv", trials)
+    with pytest.raises(ValueError, match="Inconsistent evaluation"):
+        pushing_report.run(tmp_path, config, task)
+    trials[0]["pulse_mm"] = radius
+    write_csv(folder / "evaluation.csv", trials)
+    with np.load(folder / "windows.npz") as f:
+        rows = dict(f)
+    rows["u"][0, -1, 1] = 0.02
+    np.savez(folder / "windows.npz", **rows)
+    with pytest.raises(ValueError, match="Changed training examples"):
+        pushing_report.run(tmp_path, config, task)
+    folder = tmp_path / stages["teacher"][0]["id"]
+    audit = _read(folder / "physical.csv")
+    audit[1]["reason"] = "endpoint"
+    write_csv(folder / "physical.csv", audit)
+    with pytest.raises(ValueError, match="Audit differs"):
+        pushing_report.run(tmp_path, config, task)

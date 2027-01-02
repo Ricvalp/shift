@@ -10,6 +10,7 @@ Use the checkout at `~/shift`. Each study starts from its tracked source. Experi
 |---|---|---|
 | `pushing` | Which rollout geometry and correction length improve final FM policy success? | Four-action prefixes, replan every four, exact dynamics by default. Compare corrections of 8 and 16 actions. |
 | `pushing --intermediate` | Does teaching the next replan improve final success? | Compare two training windows with repeating the initial window. Standard geometry, K=4, B=16 and exact dynamics by default. |
+| `pushing --constrained` | Does retaining corrections at velocity limits improve final policy success under broader training disturbances? | Exact dynamics, standard geometry, K=4 and B=16, with three assisted pulse radii. |
 | `k8` | What happens when training and deployment use eight actions before replanning? | Eight-action prefixes and corrections, standard geometry, exact dynamics and two learned models. |
 | `pushing --confirm` | Does the frozen choice retain its advantage on fresh fits and handoffs? | Full profile, one explicit geometry and one horizon, independent initialization seeds, all three dynamics by default. |
 
@@ -42,6 +43,41 @@ Use the [pilot and full commands](peano.md#intermediate-supervision). The report
 - Check `report/eligibility.csv` for the extra suffix rejections and the final number of accepted proposals per teacher and fit.
 - In the W&B group beginning with `peano-pushing-intermediate-`, open the report run for `summary/`, `deltas/` and `effects/`. The paired video and `report/motion.html` show the first fit, contact phase, zero x offset, largest positive y offset and first draw. Student runs also log individual contact replays.
 
+## Constrained pushing
+
+[Run the pilot and full study](peano.md#constrained-pushing). The primary question is whether using all accepted corrections from constrained PATCH improves **autonomous final success** over CCIL-MS at the same training radius. Compare against ordinary PATCH and continued BC as well. Report all three radii on the same development grid. Each fit uses one demonstration, exact dynamics, standard geometry, H=B=16, K=4 and a single training window at the initial disturbed state.
+
+### Paired training disturbances
+
+For each of six source times, draw 16 four-command prefixes from the same frozen base in the full profile, two in the pilot. Pair each prefix with an assisted copy. Add one constant two-dimensional velocity offset to all four commands. Its direction is uniform and its magnitude is the radius times the square root of a uniform draw on [0,1]. This samples a disk uniformly by area. Scale the **same** unit-disk draw by 0.025, 0.050 or 0.080 m/s, then limit each command component to ±0.25 m/s. These are maximum requested offsets. The actual change can be smaller and can vary across the four commands after clipping.
+
+All three teachers see the same 96 natural and 96 assisted prefixes at a given full radius. The natural half repeats across radii. The input archive stores requested and applied commands in `proposals-r025.json`, `proposals-r050.json` and `proposals-r080.json`. The report checks pairing across banks and links each solver decision to a digest of its radius and proposal. Each method retains the same endpoint tolerance and eligibility checks. Physical audit scores never enter selection.
+
+### Velocity constraints
+
+Ordinary PATCH rejects a path if adaptive integration cannot respect the command box. Constrained PATCH first uses that same solver. Only a terminal bound rejection triggers a fresh continuation from the demonstrated block along the same prefix path. Every accepted ordinary correction must be preserved. The report checks this condition against the returned commands and physical outcomes. A temporary rejected integration trial followed by a successful smooth solution needs no retry.
+
+On the retry, commands are normalized by 0.25 m/s. Each predictor solves a quadratic program for the local rollout metric with the linearized endpoint and all 32 scalar command bounds. A local nonlinear projection restores the endpoint while enforcing the same box. Two half steps and a full step estimate integration error. The solver checks equality residuals, stationarity, dual signs and complementarity. A bound can enter or leave the active set. There is no final clipping of corrective labels. The journals retain both attempts, costs, rejection reasons and residual diagnostics. A failed local solve cannot establish global infeasibility.
+
+CCIL-MS keeps its standard bounded shooting protocol with up to eight starts. Proposal counts and post-training budgets are equal. Teacher computation can differ, so report time and model and derivative calls including unsuccessful attempts. An increase in accepted labels is useful evidence about coverage. The primary metric still comes from executing the trained policy.
+
+### Policies and analysis
+
+One base and one continued BC policy are shared across radii per fit. Each radius evaluates ten additional policies with the same post-training budget, test handoffs and deployment noise.
+
+| Training pool | Policies per radius | Comparison |
+|---|---:|---|
+| All accepted | 3 | Each method uses every label it accepts from the same attempts |
+| Pairwise shared | 4 | Each PATCH variant and CCIL-MS train separately on their common proposal IDs |
+| Equal count | 3 | Each method draws as many distinct IDs as the smallest accepted pool |
+
+The two PATCH variants have identical corrections on their common starts by construction. The ordinary PATCH policy already represents this shared pool. The equal-count control uses one deterministic ranking per fit, keyed by proposal ID, shared across methods and radii. Take the first eligible IDs without replacement and restore proposal order for training. The resulting pools can have different membership. This is a single subsample per fit. Every policy with an empty pool receives continued BC and an explicit fallback flag.
+
+- Read `report/report.md` first. Use `summary.csv` and `deltas.csv` with `split=controlled` for the primary outcome. The `pulse_mm` field is the training radius in mm/s. Empty radii denote shared controls. Comparisons include each method at 50 and 80 against its own 25 mm/s reference. `seeds.csv` and `paired.csv` retain fit-level rates, trial wins and losses. Fallback comparisons are excluded from label-quality estimates and included in operational scores.
+- `pulses.csv` gives mean requested and applied velocity changes over individual commands and counts of prefixes with any clipped component. `coverage.csv` reports attempts, acceptance, retries, successes after retry, active components and cost by fit and prefix type. `overlap.csv` counts gained, lost and common starts and gives paired physical recovery on common acceptances. `rejections.csv` breaks down failure reasons. Keep natural and assisted rows separate when interpreting a radius effect.
+- `windows.npz` in each nonempty augmented policy directory contains the exact selected states and commands in sampler order. The report checks these against the teacher journals and independently scores the saved policy trajectories. All fits share a single reference. Intervals describe paired differences across fit seeds.
+- In the W&B group beginning with `peano-pushing-constrained-`, open the report run for `summary/`, `deltas/`, `coverage/`, `overlap/` and `pulses/`. The three `motion/contact-r*` clips and `report/motion.html` compare the expert and all three primary policies on the same first-fit contact handoff, zero x offset, largest positive y offset and first draw.
+
 ## Methods and pairing
 
 Development crosses PATCH and direct optimization with each geometry below. All geometries start from the standard rollout weights. The action cost, full-state endpoint scaling, feasibility tolerance of 10⁻⁶ and velocity bounds of ±0.25 m/s are identical. These weights apply only while generating labels.
@@ -65,6 +101,7 @@ These counts are tasks. Slurm bundles multiple tasks per allocation. Values assu
 |---|---:|---:|---:|
 | Development, four metrics and two horizons | 1 | 80 | 22 |
 | Intermediate supervision, one horizon and exact dynamics | 1 | 16 | 20 |
+| Constrained pushing, all three radii | 1 | 36 | 32 |
 | K=8 | 3 | 48 | 32 |
 | Confirmation, standard metric only | 3 | 48 | 32 |
 | Confirmation, selected alternative plus standard | 3 | 72 | 38 |

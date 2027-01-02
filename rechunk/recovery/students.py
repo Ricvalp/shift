@@ -188,26 +188,35 @@ def preview(cfg, data, net, key, logger):
 
 def proposals(cfg, data, base, key):
     """Pair natural and perturbed prefixes. Each world model sees identical commands."""
+    radius = cfg["train_pulse"]
+    return proposal_banks(cfg, data, base, key, [radius])[radius]
+
+
+def proposal_banks(cfg, data, base, key, radii):
+    """Draw the FM commands and uniform unit-disk samples once per fit."""
     times = np.repeat(cfg["train_times"], cfg["draws"])
     rng = np.random.default_rng(seed("proposals", key))
     U = sample(base, data["x"][0, times], cfg, rng)[:, : cfg["K"]]
-    result = []
+    banks = {radius: [] for radius in radii}
     for j, (t, u) in enumerate(zip(times, U, strict=True)):
         phi = rng.uniform(-np.pi, np.pi)
-        dv = cfg["train_pulse"] * np.sqrt(rng.random()) * np.array([np.cos(phi), np.sin(phi)])
-        for label, offset in (("natural", np.zeros(2)), ("assisted", dv)):
-            cmd = u + offset
-            result.append(
-                dict(
-                    id=len(result),
-                    time=int(t),
-                    draw=j % cfg["draws"],
-                    condition=label,
-                    prefix=np.clip(cmd, -p.ACTION_LIMIT, p.ACTION_LIMIT),
-                    requested=cmd,
+        fraction = np.sqrt(rng.random())
+        direction = np.array([np.cos(phi), np.sin(phi)])
+        for radius, result in banks.items():
+            dv = radius * fraction * direction
+            for label, offset in (("natural", np.zeros(2)), ("assisted", dv)):
+                cmd = u + offset
+                result.append(
+                    dict(
+                        id=len(result),
+                        time=int(t),
+                        draw=j % cfg["draws"],
+                        condition=label,
+                        prefix=np.clip(cmd, -p.ACTION_LIMIT, p.ACTION_LIMIT),
+                        requested=cmd,
+                    )
                 )
-            )
-    return result
+    return banks
 
 
 def _counted(model, cost):

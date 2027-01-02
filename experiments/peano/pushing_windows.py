@@ -98,9 +98,8 @@ def effects(rows):
             )
 
 
-def movies(root, config, tasks, logger):
-    """Replay the same contact trial for both methods and windows using saved states."""
-    seed = config["seeds"][0]
+def contact_trial(root, seed):
+    """Fixed positive-y disturbance, zero x, first draw, chosen independent of results."""
     base = root / base_id(seed)
     groups = read_json(base / "handoffs.json")
     group = next(i for i, (phase, _, _) in enumerate(groups) if phase == "contact")
@@ -113,6 +112,13 @@ def movies(root, config, tasks, logger):
     )
     with np.load(base / "data.npz", allow_pickle=False) as data:
         expert, goal = data["x"][0, q:], data["goal"]
+    return group, i, expert, goal
+
+
+def movies(root, config, tasks, logger):
+    """Replay the same contact trial for both methods and windows using saved states."""
+    seed = config["seeds"][0]
+    group, i, expert, goal = contact_trial(root, seed)
     files = {
         (t["kind"], t["B"], t["policy"], t["supervision"]): root / t["id"]
         for t in tasks
