@@ -66,7 +66,7 @@ def _coverage(key, rows):
     active = None
     if key["method"] == "constrained":
         active = [int(r["active_bounds"]) for r in accepted]
-        if any(not 0 <= n <= 16 * 2 for n in active):
+        if any(not 0 <= n <= key.get("B", 16) * 2 for n in active):
             raise ValueError("Invalid active component count")
     return {
         **key,
@@ -101,15 +101,20 @@ def _overlap(key, a, b):
     return row
 
 
-def summarize(seed, pulse_mm, audits):
+def summarize(seed, pulse_mm, audits, *, horizon=None):
     """Use all attempts for costs and coverage, shared acceptances for paired gains."""
-    if set(audits) != {("exact", 16, "standard", m) for m in METHODS}:
-        raise ValueError("Expected the three exact B=16 teachers")
-    teachers = {m: audits["exact", 16, "standard", m] for m in METHODS}
+    # Preserve the three-teacher B=16 study's original export schema.
+    b = 16 if horizon is None else horizon
+    methods = METHODS if horizon is None else (*METHODS, "direct")
+    if set(audits) != {("exact", b, "standard", m) for m in methods}:
+        raise ValueError(f"Expected exact B={b} teachers {methods}")
+    teachers = {m: audits["exact", b, "standard", m] for m in methods}
     _validate(teachers)
     tables = {"coverage": [], "overlap": [], "rejections": []}
     for condition in ("natural", "assisted", "pooled"):
         key = {"seed": seed, "pulse_mm": pulse_mm, "condition": condition}
+        if horizon is not None:
+            key["B"] = b
         group = {}
         for method, by_id in teachers.items():
             group[method] = {
@@ -132,7 +137,7 @@ def summarize(seed, pulse_mm, audits):
                         "bounded_rejected": sum(map(_bounded, rejected)),
                     }
                 )
-        for method, comparator in combinations(METHODS, 2):
+        for method, comparator in combinations(methods, 2):
             pair = {**key, "method": method, "comparator": comparator}
             tables["overlap"].append(_overlap(pair, group[method], group[comparator]))
     return tables

@@ -34,14 +34,16 @@ def _teachers(root, cfg, config, tasks, bank, commands, tables):
     """Check all decisions, including the rejections, against their own prefix bank."""
     seed, radius = tasks[0]["seed"], tasks[0]["pulse_mm"]
     audits = report._audits(root, tasks, bank)
-    subcfg = dict(cfg, pulse_mm=radius, train_pulse=radius / 1000, geometry="standard")
+    b = tasks[0]["B"]
+    subcfg = dict(cfg, B=b, pulse_mm=radius, train_pulse=radius / 1000, geometry="standard")
     labels = {}
     for method, owner in {t["method"]: t for t in tasks}.items():
         rows = audits[owner["kind"], owner["B"], owner["geometry"], method]
         labels[method] = pushing_jobs._labels(
             root, config, owner, subcfg, {"u": commands}, bank, method, audit=rows
         )
-    for table, rows in pushing_coverage.summarize(seed, radius, audits).items():
+    horizon = b if config.get("maneuver") else None
+    for table, rows in pushing_coverage.summarize(seed, radius, audits, horizon=horizon).items():
         tables[table].extend(rows)
     for left, right in combinations(labels.values(), 2):
         for i in left.keys() & right.keys():

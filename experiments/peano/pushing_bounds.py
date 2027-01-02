@@ -22,7 +22,9 @@ POOLS.update({p: (m, tuple(PRIMARY)) for m, p in EQUAL.items()})
 
 def select_ids(task, accepted):
     """Select by proposal identity only. Scalar outcomes never enter this function."""
-    method, required = POOLS[task["policy"]]
+    method, required = (
+        ("direct", ("direct",)) if task["policy"] == "Direct" else POOLS[task["policy"]]
+    )
     if task["method"] != method or set(required) != set(accepted):
         raise ValueError("Wrong constrained pushing pool")
     if task["policy"] in EQUAL.values():
@@ -41,15 +43,15 @@ def bank_name(pulse_mm):
     return "proposals.json" if pulse_mm is None else f"proposals-r{pulse_mm:03d}.json"
 
 
-def check_banks(banks, k, limit):
+def check_banks(banks, k, limit, *, pulses=PULSES):
     """Verify pairing after serialization. Measure actual changes after saturation."""
     import numpy as np
 
-    if set(banks) != set(PULSES):
+    if set(banks) != set(pulses):
         raise ValueError("Missing or unexpected pushing radius")
     result = []
     reference = None
-    for radius in PULSES:
+    for radius in pulses:
         bank = banks[radius]
         raw = np.asarray([s["requested"] for s in bank])
         applied = np.asarray([s["prefix"] for s in bank])

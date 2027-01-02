@@ -180,9 +180,13 @@ def pretrain(cfg, data, key, device, out, logger):
 
 def preview(cfg, data, net, key, logger):
     x = data["x"][0, 0]
-    _, xs, _ = deploy(net, cfg, x[None], p.STEPS, seed("preview", key))
+    _, xs, _ = deploy(net, cfg, x[None], len(data["x"][0]) - 1, seed("preview", key))
     logger.movie(
-        "demonstration", {"Expert": data["x"][0], "Base": xs[0]}, goal=data["goal"], dt=p.DT
+        "demonstration",
+        {"Expert": data["x"][0], "Base": xs[0]},
+        goal=data["goal"],
+        dt=p.DT,
+        **({"gate": cfg["gate"]} if "gate" in cfg else {}),
     )
 
 
@@ -445,6 +449,7 @@ def _show_correction(cfg, data, model, spec, label, logger, *, shooting=None):
         dt=p.DT,
         comparison=comparison,
         phases=phases,
+        **({"gate": cfg["gate"]} if "gate" in cfg else {}),
     )
 
 
@@ -693,7 +698,9 @@ def evaluate(cfg, data, network, key, policy, groups, out):
     examples = {}
     for j, (phase, q, rows) in enumerate(groups):
         initial = np.stack([r["state"] for r in rows])
-        _, x, u = deploy(network, cfg, initial, p.STEPS - q, seed(key, "deploy", phase))
+        _, x, u = deploy(
+            network, cfg, initial, len(data["x"][0]) - 1 - q, seed(key, "deploy", phase)
+        )
         with atomic(out / f"eval-{j}.npz") as tmp:
             np.savez_compressed(tmp, x=x, u=u, goal=goal)
         err = p.goal_error(x, goal)

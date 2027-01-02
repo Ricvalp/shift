@@ -2,6 +2,8 @@
 
 [Submission and recovery](peano.md) · [Combined plan](experiment_plan.md#pushing) · [Physics and dynamics models](pushing_model.md) · [Original policy comparison](recovery.md#1b-shooting-comparison)
 
+**Next batch** · [Longer pushing horizons, four path tests and five independent pendulum datasets](peano_paths.md)
+
 Use the checkout at `~/shift`. Each study starts from its tracked source. Experiment 1B generates its own reference, exploratory data and checkpoints. No transfer from the workstation or other simulator installation is required. Public Push-T is a separate experiment.
 
 ## Choose a study

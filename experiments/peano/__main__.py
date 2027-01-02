@@ -4,7 +4,7 @@ import argparse
 import os
 from pathlib import Path
 
-from . import design, slurm
+from . import design, pushing_paths, slurm
 
 
 def _bounded(maximum):
@@ -53,7 +53,24 @@ def parser():
             action="store_true",
             help="Pushing: compare repeating the initial correction with teaching the next replan",
         )
-        p.add_argument("--horizons", type=int, nargs="+", choices=(8, 12, 16))
+        p.add_argument(
+            "--maneuver",
+            choices=pushing_paths.NAMES,
+            help="Single-demo pushing study with a common policy for each prediction length",
+        )
+        p.add_argument(
+            "--prediction",
+            type=int,
+            choices=tuple(pushing_paths.LENGTHS),
+            help="Policy chunk length H, required with --maneuver",
+        )
+        p.add_argument(
+            "--horizons",
+            type=int,
+            nargs="+",
+            choices=(8, 12, 16, 24, 32),
+            help="Correction lengths B (24 and 32 require --maneuver and H=32)",
+        )
         p.add_argument(
             "--shooting-horizon",
             type=int,
@@ -62,7 +79,11 @@ def parser():
         )
         p.add_argument("--geometries", nargs="+", choices=design.GEOMETRIES)
         p.add_argument("--kinds", nargs="+", choices=design.KINDS, help="Teacher dynamics")
-        p.add_argument("--shards", type=int, help="Pushing proposal splits per teacher (default 4)")
+        p.add_argument(
+            "--shards",
+            type=int,
+            help="Proposal splits per teacher (8 for full maneuver runs, otherwise 4)",
+        )
         p.add_argument("--partition", choices=design.GPU, default="gpuq", help="GPU jobs")
         p.add_argument("--cpu-partition", choices=design.GPU, default="gpuq", help="CPU-only jobs")
         p.add_argument("--cpu-workers", type=_bounded(32), default=16, help="CPU tasks per job")
@@ -73,6 +94,11 @@ def parser():
             "--max-parallel", type=_bounded(1001), default=16, help="Per-array concurrency cap"
         )
         p.add_argument("--wandb", choices=["disabled", "offline", "online"], default="disabled")
+        p.add_argument(
+            "--wandb-per-dataset",
+            action="store_true",
+            help="Pendulum only. Upload fit histories and the report in one W&B run per dataset",
+        )
         p.add_argument("--project", default=os.environ.get("WANDB_PROJECT") or "shift")
     for action in ("status", "resume"):
         p = cmds.add_parser(action)

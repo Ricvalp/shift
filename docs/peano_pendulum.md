@@ -2,6 +2,8 @@
 
 [Peano submission guide](peano.md) · [Study plan](experiment_plan.md#pendulum) · [Original policy comparison](pendulum_students.md)
 
+**Next batch** · [Longer pushing horizons, four path tests and five independent pendulum datasets](peano_paths.md)
+
 **Does the additional coverage of constrained PATCH lead to better autonomous stabilization than CCIL-MS?** The primary comparison uses a chunk policy with a 64-command prediction, four commands executed per decision and every accepted label. The single-command policy provides a second test.
 
 ## Launch from Peano

@@ -2,6 +2,8 @@
 
 [Pendulum protocol](peano_pendulum.md) · [Planar pushing protocol](peano_pushing.md) · [Research plan](experiment_plan.md) · [Partition and CUDA checks](../hpc/hpc_quickstart.md)
 
+**Next batch** · [Longer pushing horizons, four path tests and five independent pendulum datasets](peano_paths.md)
+
 Start the pendulum and differentiable planar pushing pilots together. They build their inputs from the checkout, so no workstation data or old checkpoints need to be copied. These studies use the pendulum and the smooth planar pusher. The public Push-T workflow remains in [RUN_PHASE1.md](../RUN_PHASE1.md).
 
 ## 1. Connect and prepare

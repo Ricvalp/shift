@@ -7,6 +7,7 @@ model checkpoints, experiment configuration, Torch, and the plant implementation
 from __future__ import annotations
 
 import argparse
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.util import find_spec
@@ -120,7 +121,7 @@ class _Body:
 class _Table:
     """Shared rigid-body transform, including all constituent contact disks."""
 
-    def __init__(self, body, goal, states):
+    def __init__(self, body, goal, states, gate=None):
         self.body = body
         self.goal = goal
         # Fit the whole footprint at every orientation, not only the body COM.
@@ -129,10 +130,18 @@ class _Table:
         puck = states[..., :2].reshape(-1, 2)
         lo = np.minimum(obj.min(0) - body.radius, puck.min(0) - body.pusher_radius)
         hi = np.maximum(obj.max(0) + body.radius, puck.max(0) + body.pusher_radius)
+        if gate is not None:
+            lo = np.minimum(lo, [gate["left"], gate["bottom"] - 0.045])
+            hi = np.maximum(hi, [gate["right"], gate["top"] + 0.045])
         self.center = (lo + hi) / 2
         self.scale = (SIZE - 70) / np.max(hi - lo)
         self.xy_scale = [self.scale, -self.scale]
         self.height = 2 * max(150, round((hi[1] - lo[1]) * self.scale / 2) + 35)
+        self.walls = []
+        if gate is not None:
+            left, top = self.project([gate["left"], gate["top"]])
+            right, bottom = self.project([gate["right"], gate["bottom"]])
+            self.walls = [(left, 0, right, top), (left, bottom, right, self.height)]
 
     def project(self, xy):
         return [SIZE / 2, self.height / 2] + (xy - self.center) * self.xy_scale
@@ -144,12 +153,16 @@ class _Table:
     def solid(self, draw, pose, fill, outline):
         points = self.project(self._world(pose))
         r = self.body.radius * self.scale
+        # A 4 px exterior outline can hide the entire passage clearance.
+        edge, interior = (r, max(0, r - 3)) if self.walls else (r + 4, r)
         for p in points:
-            _circle(draw, p, r + 4, outline)
+            _circle(draw, p, edge, outline)
         for p in points:
-            _circle(draw, p, r, fill)
+            _circle(draw, p, interior, fill)
 
     def paint(self, image, draw, trail, ref, color):
+        for wall in self.walls:
+            draw.rectangle(wall, fill="#ffd7ad", outline=ORANGE, width=2)
         self.solid(draw, self.goal, "#dcf4e9", TARGET)
         state = trail[-1]
         r = self.body.pusher_radius * self.scale
@@ -166,11 +179,13 @@ class _Table:
             mask = Image.new("1", image.size)
             contours = ImageDraw.Draw(mask)
             points = self.project(self._world(ref[2:5]))
+            offset = 0 if self.walls else 5
+            radius = self.body.radius * self.scale
             for q in points:
-                _dashed_ring(contours, q, self.body.radius * self.scale + 5, 1)
+                _dashed_ring(contours, q, radius + offset, 1)
             for q in points:
-                _circle(contours, q, self.body.radius * self.scale, 0)
-            _dashed_ring(contours, self.project(ref[:2]), r + 5, 1)
+                _circle(contours, q, max(0, radius - 5) if self.walls else radius, 0)
+            _dashed_ring(contours, self.project(ref[:2]), r + offset, 1)
             image.paste(REFERENCE, (0, 0, *image.size), mask)
 
 
@@ -193,6 +208,7 @@ class _Clip:
     comparison: tuple
     body: _Body | None
     phases: tuple[str, ...] = ()
+    gate: dict | None = None
 
     def check(self):
         dim = {"pendulum": 2, "pushing": 8}.get(self.task)
@@ -238,7 +254,15 @@ class _Clip:
                 or not (0 < b.radius < np.inf and 0 < b.pusher_radius < np.inf)
             ):
                 raise ValueError("Expected finite planar goal and body geometry")
-        elif self.goal.size or self.body is not None:
+            if self.gate is not None:
+                g = self.gate
+                if (
+                    not np.isfinite([g["left"], g["right"], g["bottom"], g["top"]]).all()
+                    or g["left"] >= g["right"]
+                    or g["bottom"] >= g["top"]
+                ):
+                    raise ValueError("Expected ordered finite passage coordinates")
+        elif self.goal.size or self.body is not None or self.gate is not None:
             raise ValueError("The pendulum target is fixed at upright")
 
     def archive(self, path):
@@ -253,6 +277,8 @@ class _Clip:
         }
         if self.body is not None:
             data.update(vars(self.body))
+        if self.gate is not None:
+            data["gate"] = json.dumps(self.gate, allow_nan=False)
         with atomic(path) as tmp:
             np.savez_compressed(tmp, **data)
 
@@ -272,6 +298,7 @@ class _Clip:
                 tuple(data["comparison"].tolist()),
                 body,
                 tuple(data["phases"].tolist()) if "phases" in data else (),
+                json.loads(str(data["gate"])) if "gate" in data else None,
             )
         clip.check()
         return clip
@@ -292,7 +319,7 @@ class _Frames:
     def __init__(self, clip):
         self.clip = clip
         self.n = clip.states.shape[1] - 1
-        self.table = _Table(clip.body, clip.goal, clip.states) if clip.body else None
+        self.table = _Table(clip.body, clip.goal, clip.states, clip.gate) if clip.body else None
         self.width = len(clip.labels) * SIZE
         self.scene_height = self.table.height if self.table else SIZE
         self.height = HEADER + self.scene_height + FOOTER
@@ -394,12 +421,13 @@ def _write(clip, stem):
     return gif, png
 
 
-def render(task, stem, tracks, *, goal=None, dt=None, comparison=None, phases=()):
+def render(task, stem, tracks, *, goal=None, dt=None, comparison=None, phases=(), gate=None):
     """Write .npz, .gif and .png siblings. Return the two viewable paths.
 
     Pass an ordered mapping of panel names to aligned (time, state) arrays,
     beginning with the reference. The optional pair names the prediction and
     its same-command ground truth. Only that pair gets a numeric comparison.
+    For passage trials, supply the scoring gate to overlay both forbidden walls.
     """
     if not tracks:
         raise ValueError("No motion tracks supplied")
@@ -419,6 +447,7 @@ def render(task, stem, tracks, *, goal=None, dt=None, comparison=None, phases=()
         () if comparison is None else tuple(comparison),
         body,
         tuple(phases),
+        gate,
     )
     clip.check()
     clip.archive(_paths(stem)[2])

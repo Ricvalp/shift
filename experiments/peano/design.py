@@ -39,6 +39,19 @@ def _unique(values, what):
 
 def configuration(a):
     confirm = a.confirm
+    if a.wandb_per_dataset and (a.study != "pendulum" or a.wandb == "disabled"):
+        raise ValueError("--wandb-per-dataset requires pendulum with offline or online tracking")
+    if (a.maneuver is None) != (a.prediction is None):
+        raise ValueError("Specify --maneuver and --prediction together")
+    if a.maneuver is not None and (
+        a.study != "pushing"
+        or a.refit_from
+        or a.retry_from
+        or a.constrained
+        or a.intermediate
+        or confirm
+    ):
+        raise ValueError("Use --maneuver with a new standard pushing study only")
     if a.refit_from is not None:
         from . import pushing_refit
 
@@ -76,6 +89,8 @@ def configuration(a):
         "project": a.project,
     }
     if a.study == "pendulum":
+        if a.wandb_per_dataset:
+            cfg["wandb_per_dataset"] = True
         cfg["data_seed"] = a.data_seed if a.data_seed is not None else 3321
         if not 0 < cfg["data_seed"] < 2**31:
             raise ValueError("Use a positive 31-bit data seed")
@@ -94,11 +109,25 @@ def configuration(a):
         single = a.intermediate or a.constrained
         default_lengths = [8] if k8 else [16] if single else [8, 16]
         default_metrics = ["standard"] if k8 or single else GEOMETRIES
+        shards = 4
+        if a.maneuver is not None:
+            from . import pushing_paths
+
+            cfg.update(
+                maneuver=a.maneuver,
+                prediction=a.prediction,
+                pulses_mm=list(pushing_paths.PULSES),
+                bounded_max_steps=512,
+            )
+            default_lengths = pushing_paths.LENGTHS[a.prediction]
+            default_metrics = ["standard"]
+            if a.profile == "full":
+                shards = 8
         cfg.update(
             kinds=_unique(a.kinds or (KINDS if k8 or confirm else ["exact"]), "dynamics"),
             horizons=_unique(a.horizons or default_lengths, "horizons"),
             geometries=_unique(a.geometries or default_metrics, "metrics"),
-            shards=a.shards if a.shards is not None else 4,
+            shards=a.shards if a.shards is not None else shards,
         )
         if not 1 <= cfg["shards"] <= (12 if a.profile == "pilot" else 96):
             raise ValueError("Invalid number of proposal shards")

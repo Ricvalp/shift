@@ -123,13 +123,16 @@ def _wrench(x, u, jac):
     return wrench, np.stack((dfx, dfy, dtau), axis=-2).sum(axis=-3)
 
 
-def _step(x, u, jac):
+def _step(x, u, jac, *, trace=None):
+    """Optionally record each physical substep for swept obstacle checks."""
     x, u = _inputs(x, u)
     tangent = np.broadcast_to(np.eye(10), (*x.shape[:-1], 10, 10)) if jac else None
     for _ in range(SUBSTEPS):
         wrench, local = _wrench(x, u, jac)
         v = x[..., 5:] * DECAY + wrench * IMPULSE
         x = np.concatenate((x[..., :2] + H * u, x[..., 2:5] + H * v, v), axis=-1)
+        if trace is not None:
+            trace.append(x)
         if jac:
             dp = tangent[..., :2, :] + H * tangent[..., 8:, :]
             dv = DECAY[:, None] * tangent[..., 5:8, :] + IMPULSE[:, None] * (local @ tangent)

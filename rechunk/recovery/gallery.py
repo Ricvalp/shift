@@ -44,6 +44,7 @@ def _entry(root, archive, out):
             radius=t.body.radius * t.scale,
             offsets=t.body.centers * t.xy_scale,
             goal=t.project(t._world(clip.goal)),
+            walls=t.walls,
         )
     else:
         entry.update(angles=clip.states[..., 0])
@@ -155,13 +156,18 @@ function draw(ctx,i) {
     return;
   }
   const {centers,pusher,offsets,radius:r,pusherRadius:s}=clip;
+  const gate=clip.walls.length>0;
   function body(j) {
     const [x,y]=centers[j][k], c=Math.cos(angles[j][k]), d=Math.sin(angles[j][k]);
     return offsets.map(([a,b])=>[x+a*c+b*d,y+b*c-a*d]);
   }
   function solid(pts,c,edge) {
-    for(const p of pts)circle(p,r+4,edge);
-    for(const p of pts)circle(p,r,c);
+    for(const p of pts)circle(p,gate?r:r+4,edge);
+    for(const p of pts)circle(p,gate?Math.max(0,r-3):r,c);
+  }
+  for(const [left,y0,right,y1] of clip.walls){
+    ctx.fillStyle='#ffd7ad';ctx.fillRect(left,y0,right-left,y1-y0);
+    ctx.lineWidth=2;ctx.strokeStyle='#c04914';ctx.strokeRect(left+1,y0+1,right-left-2,y1-y0-2);
   }
   solid(clip.goal,pale,green);
   trail(centers[i],color[i]); trail(pusher[i],ink);
@@ -173,10 +179,11 @@ function draw(ctx,i) {
     const base=ctx;
     ctx=overlay.getContext('2d'); ctx.setLineDash([11,7]);
     const q=body(ref);
-    for(const p of q)circle(p,r+2,null,ghost,5);
+    for(const p of q)circle(p,gate?Math.max(0,r-2.5):r+2,null,ghost,5);
     ctx.globalCompositeOperation="destination-out";
-    for(const p of q)circle(p,r,ink);
-    ctx.globalCompositeOperation="source-over"; circle(pusher[ref][k],s+2,null,ghost,5);
+    for(const p of q)circle(p,gate?Math.max(0,r-5):r,ink);
+    ctx.globalCompositeOperation="source-over";
+    circle(pusher[ref][k],gate?Math.max(0,s-2.5):s+2,null,ghost,5);
     base.drawImage(overlay,0,0);
   }
 }

@@ -170,6 +170,37 @@ def _student(root, task, cfg, dest, log):
         )
 
 
+def _upload_fits(run, sdk, root, config):
+    """Mirror durable scalar histories in tables using one connection per dataset."""
+    import json
+
+    tables = {"evaluation": []}
+    for stage in stages(config["profile"], config["seeds"], data_seed=config["data_seed"]):
+        if stage["name"] not in ("base", "students"):
+            continue
+        for task in stage["tasks"]:
+            key = dict(
+                task=task["id"],
+                H=task["H"],
+                seed=task["seed"],
+                arm=task.get("arm", "pretrain"),
+                pool=task.get("pool", "control"),
+            )
+            summary = dict(key)
+            with (root / task["id"] / "metrics.jsonl").open() as stream:
+                for line in stream:
+                    metrics = json.loads(line)
+                    if "train/update" in metrics:
+                        tables.setdefault(f"training-h{task['H']}", []).append({**key, **metrics})
+                    else:
+                        summary.update(metrics)
+            tables["evaluation"].append(summary)
+    for name, rows in tables.items():
+        columns = list(dict.fromkeys(k for row in rows for k in row))
+        data = [[r.get(k) for k in columns] for r in rows]
+        run.log({f"fits/{name}": sdk.Table(columns=columns, data=data)})
+
+
 def run(root: Path, config: dict, task: dict) -> None:
     from rechunk.recovery import telemetry
 
@@ -187,7 +218,7 @@ def run(root: Path, config: dict, task: dict) -> None:
     if stage == "labels":
         return data.assemble(root, cfg, dest)
 
-    # Keep one W&B session per fit, not per solver call or teacher shard.
+    # Short CPU fits can overwhelm the tracker when five datasets run in parallel.
     label = task["id"].replace("/", "-")
     group = f"peano-pendulum-d{cfg['data_seed']}-{config['run_id'][:12]}"
     info = {
@@ -199,7 +230,11 @@ def run(root: Path, config: dict, task: dict) -> None:
         "run_id": config["run_id"],
     }
     (dest / "metrics.jsonl").unlink(missing_ok=True)
-    with telemetry.session(config["wandb"], "pendulum", dest, group, label, info) as logger:
+    bundled = config.get("wandb_per_dataset", False)
+    mode = "disabled" if bundled and stage != "report" else config["wandb"]
+    if bundled and stage == "report":
+        info.update(run_name=f"pendulum-d{cfg['data_seed']}-report", wandb_per_dataset=True)
+    with telemetry.session(mode, "pendulum", dest, group, label, info) as logger:
         if stage == "base":
             _fit(root, task, cfg, dest, logger)
         elif stage == "students":
@@ -208,5 +243,7 @@ def run(root: Path, config: dict, task: dict) -> None:
             from .pendulum_report import report
 
             report(root, cfg, config["seeds"], dest, logger)
+            if bundled and logger.tracker:
+                logger.tracker.send(_upload_fits, root, config)
         else:
             raise ValueError(f"Unknown pendulum stage {stage}")

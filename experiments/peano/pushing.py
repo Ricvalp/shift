@@ -55,6 +55,10 @@ def settings(config):
     cfg = cli.resolve(args, pushing)
     cfg["K"] = 8 if config["study"] == "k8" else 4
     cfg["kinds"] = [kind for kind in config["kinds"] if kind != "exact"]
+    if "maneuver" in config:
+        from . import pushing_paths
+
+        return pushing_paths.settings(config, cfg)
     if "pulses_mm" in config:
         cfg.update(B=16, pulses_mm=config["pulses_mm"])
         if cfg["H"] != cfg["B"] or cfg["train_pulse"] != bounds.PULSES[0] / 1000:
@@ -269,6 +273,10 @@ def stages(
 
 
 def graph(config):
+    if "maneuver" in config:
+        from . import pushing_paths
+
+        return pushing_paths.graph(config)
     keys = ("profile", "seeds", "study", "kinds", "horizons", "geometries", "shards")
     return stages(
         **{k: config[k] for k in keys},
@@ -287,6 +295,8 @@ def run(root: Path, config: dict, task: dict) -> None:
     from . import pushing_jobs
 
     cfg = settings(config)
+    if config.get("maneuver") == "passage":
+        cfg["gate"] = read_json(root / "reference/gate.json")
     if task.get("B"):
         cfg["B"] = task["B"]
         cfg["geometry"] = task["geometry"]
@@ -307,6 +317,8 @@ def run(root: Path, config: dict, task: dict) -> None:
         "group": group,
         "confirm": config.get("confirm", False),
     }
+    if "maneuver" in config:
+        info["run_name"] = f"{config['maneuver']}-h{cfg['H']}-{name}"
     if "refit_from" in config:
         info.update(
             run_name=f"constrained-patch-512-s{task['seed']}-r{task['pulse_mm']:03d}",
@@ -336,6 +348,8 @@ def run(root: Path, config: dict, task: dict) -> None:
 
 
 def tracking_group(config):
+    if "maneuver" in config:
+        return f"peano-paths-{config['maneuver']}-h{config['prediction']}-{config['run_id'][:12]}"
     if "refit_from" in config:
         return f"peano-pushing-refit-{config['run_id'][:12]}"
     suffix = "-intermediate" if config.get("intermediate") else ""

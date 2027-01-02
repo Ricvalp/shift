@@ -279,7 +279,9 @@ def _one_seed(root, cfg, stages, seed, tables, config):
             _compare(tables["paired"], key, policy, scores, fallback, other)
 
 
-def _summary(rows, seeds, contrast=False, *, effects=False):
+def _summary(
+    rows, seeds, contrast=False, *, effects=False, success_fields=("final_success", "success")
+):
     """Equal weight per fit. Keep controls once and flag every empty-pool fallback."""
     from scipy.stats import t
 
@@ -313,7 +315,7 @@ def _summary(rows, seeds, contrast=False, *, effects=False):
             fallbacks=len(group) - len(active),
             excluded_seeds=[r["seed"] for r in group if r["fallback"]],
         )
-        for field in ("final_success", "success"):
+        for field in success_fields:
             name = ("delta_" if contrast else "") + field
             key_name = name + ("_pp" if contrast else "_pct")
             row["operational_" + key_name] = mean(100 * r[name] for r in group)

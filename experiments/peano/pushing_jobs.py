@@ -33,7 +33,11 @@ def _curve(out, logger, prefix, *, wm=False):
 
 def inputs(root, config, task, cfg, out, logger):
     """The FM base and both WMs can train concurrently on the same deterministic data."""
-    data = pushing.data(cfg, cfg["data_seed"])
+    if "maneuver" in config:
+        with np.load(root / "reference/data.npz", allow_pickle=False) as archive:
+            data = dict(archive)
+    else:
+        data = pushing.data(cfg, cfg["data_seed"])
     key, kind, device = task["seed"], task["kind"], config["device"]
     if kind == "base":
         cli._save_data(out, data)
@@ -52,7 +56,7 @@ def inputs(root, config, task, cfg, out, logger):
             radii = cfg["pulses_mm"]
             sampled = students.proposal_banks(cfg, data, net, key, [r / 1000 for r in radii])
             banks = {r: sampled[r / 1000] for r in radii}
-            bounds.check_banks(banks, cfg["K"], pushing.ACTION_LIMIT)
+            bounds.check_banks(banks, cfg["K"], pushing.ACTION_LIMIT, pulses=radii)
         else:
             banks = {None: students.proposals(cfg, data, net, key)}
         for radius, bank in banks.items():
@@ -60,6 +64,10 @@ def inputs(root, config, task, cfg, out, logger):
             write_json(out / bounds.bank_name(radius), bank)
         groups = students.handoffs(cfg, data, net, key)
         check_groups(groups, cfg)
+        if "gate" in cfg:
+            from .pushing_paths import annotate_handoffs
+
+            annotate_handoffs(groups, data, cfg)
         write_json(out / "handoffs.json", groups)
         return
     wm = pushing.fit(cfg, data, kind, key, device, out, _curve(out, logger, "wm", wm=True))
@@ -115,7 +123,7 @@ def _load_base(root, fit, cfg):
         data = dict(archive)
     # Shared clean controls don't use the proposals. Load the reference bank
     # for them so the integrity checks are identical for every student.
-    radius = cfg.get("pulse_mm", bounds.PULSES[0]) if "pulses_mm" in cfg else None
+    radius = cfg.get("pulse_mm", cfg["pulses_mm"][0]) if "pulses_mm" in cfg else None
     bank = read_json(base / bounds.bank_name(radius))
     _check_bank(bank, cfg)
     return base, data, bank
@@ -235,12 +243,13 @@ def teacher(root, config, task, cfg, out, logger):
     )
     if task["shard"] == 0:
         # Fixed source and draw across methods, including failures.
-        spec = min(shard, key=lambda s: (abs(s["time"] - 17), s["id"]))
+        t = cfg["phases"]["contact"] if "maneuver" in cfg else 17
+        spec = min(shard, key=lambda s: (abs(s["time"] - t), s["id"]))
         label = journal.rows[f"{method}-{spec['id']}"]
         students._show_correction(cfg, data, model, spec, label, logger)
 
 
-def _check_decision(label, row, source):
+def _check_decision(label, row, source, horizon=None):
     """Match physical audit metadata to the immutable journal and returned commands."""
     if any(row[k] != label[k] for k in ("accepted", "reason", "proposal_digest")):
         raise ValueError(f"Audit differs from teacher decision in {source}")
@@ -253,7 +262,8 @@ def _check_decision(label, row, source):
     if row["bounded_attempted"] != attempted or row["active_bounds"] != saved:
         raise ValueError(f"Bound diagnostics differ in {source}")
     if label["accepted"]:
-        v = np.asarray(label["actions"]) / pushing.ACTION_LIMIT
+        # A saturated command in the fixed suffix isn't a solver variable.
+        v = np.asarray(label["actions"])[:horizon] / pushing.ACTION_LIMIT
         if active != np.count_nonzero(1 - np.abs(v) <= diag["active_tol"]):
             raise ValueError(f"Incorrect active velocity count in {source}")
 
@@ -278,7 +288,7 @@ def _labels(root, config, task, cfg, data, bank, method, *, audit=None):
                     raise ValueError(f"Corrupt proposal in {source}")
                 _check_label(label, spec, method, geometry, cfg, data)
                 if audit is not None:
-                    _check_decision(label, audit[spec["id"]], source)
+                    _check_decision(label, audit[spec["id"]], source, cfg["B"])
                 if label["accepted"]:
                     accepted[spec["id"]] = label
     return accepted
@@ -393,6 +403,13 @@ def student(root, config, task, cfg, out, logger):
     if "refit_from" in config:
         pushing_refit.check_training(inputs, task, cfg, out)
     rows, examples = students.evaluate(cfg, data, net, key, name, groups, out)
+    fields = ("success", "final_success", "min_goal_error")
+    if "gate" in cfg:
+        from .pushing_paths import passage_rows
+
+        for row, extra in zip(rows, passage_rows(out, groups, cfg["gate"]), strict=True):
+            row.update(extra)
+        fields += ("safe_final_success", "collision", "clearance_m", "crossed")
     for row in rows:
         row.update(distinct_labels=len(ids), fallback=fallback)
         if "pulse_mm" in task:
@@ -414,7 +431,7 @@ def student(root, config, task, cfg, out, logger):
     for split in ("controlled", "natural", "nominal"):
         selected = [r for r in rows if r["type"] == split]
         metrics[f"{split}_trials"] = len(selected)
-        for field in ("success", "final_success", "min_goal_error"):
+        for field in fields:
             metrics[f"{split}_{field}"] = float(np.mean([r[field] for r in selected]))
     metrics["zero_success"] = float(
         np.mean([r["success"] for r in rows if r.get("dx") == r.get("dy") == 0])
@@ -435,4 +452,5 @@ def student(root, config, task, cfg, out, logger):
         {"Expert": data["x"][0, q:], title: x},
         goal=data["goal"],
         dt=pushing.DT,
+        **({"gate": cfg["gate"]} if "gate" in cfg else {}),
     )

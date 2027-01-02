@@ -34,6 +34,10 @@ def _one(root, config, task, parents):
         from .pushing_retry import run
     elif config["study"] == "pendulum":
         from .pendulum import run
+    elif "maneuver" in config and task["stage"] == "reference":
+        from .pushing_paths import reference as run
+    elif "maneuver" in config and task["stage"] == "report":
+        from .pushing_paths_report import run
     elif task["stage"] == "report":
         from .pushing_report import run
     else:

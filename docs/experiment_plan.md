@@ -16,7 +16,7 @@ The pendulum tests whether broader correction coverage improves stabilization. P
 | 4 · Extend | [Narrow-passage reaching and PandaPickCube](#transfer) | New pushes with contact changes or clearance constraints | Does the result transfer to another maneuver or task? |
 | 5 · Model quality | Structured pendulum dynamics, then the remaining data sweep | Revisit public Push-T after physical validation | Can a learned teacher replace the exact teacher? |
 
-Independent pendulum confirmation can start as soon as its protocol is fixed. The arm needs no policy training. Run the new pushing interventions one at a time against the baseline. This avoids a full cross-product of metrics, horizons, supervision schemes, pulse sizes and dynamics.
+The [next Peano batch](peano_paths.md) runs independent pendulum confirmation alongside the pushing pilots. The arm needs no policy training. Keep geometry, supervision and dynamics fixed for the pushing length study.
 
 ## What we already know
 
@@ -38,9 +38,9 @@ The pendulum policies use constrained PATCH and all accepted labels. Shooting wi
 
 ### 1. Separate coverage from label quality
 
-- [ ] Reuse the [saved label IDs](../runs/pendulum-students-full/data/labels.csv). Train each method on the **243 pairwise-shared starts**. Then add back the 36 PATCH-only and two shooting-only starts to their respective pools. Reuse verified all-label fits where identical.
-- [ ] Compare equal counts by repeatedly subsampling 245 of the 279 PATCH starts against all 245 shooting starts. Fix subset seeds in advance. Compare PATCH with and without its exclusive starts while keeping its common labels fixed. Keep updates and clean samples paired.
-- [ ] Retain the four-way comparison, frozen base, continued behavioral cloning (BC), copied targets, duplicate sources, direct optimization and ordinary PATCH. In the single-action study, common initial states can still lead to different intermediate training states.
+- [x] The [development replication](../results/PENDULUM_COVERAGE_REVIEW.md) regenerated the teacher data on Peano. It compared the 243 pairwise-shared starts and all labels including the 36 PATCH-only and two shooting-only starts.
+- [x] Compare five fixed subsets of 245 of the 279 PATCH starts against all 245 shooting starts. Keep updates and clean samples paired.
+- [x] Retain the four-way comparison, frozen base, continued behavioral cloning (BC), copied targets, duplicate sources, direct optimization and ordinary PATCH. In the single-action study, common initial states can still lead to different intermediate training states.
 
 ### 2. Confirm stabilization on independent data
 
@@ -82,15 +82,15 @@ Each variant starts from Standard. Change only the rollout objective, with consi
 
 **Completed.** The [intermediate supervision study](../results/PUSHING_INTERMEDIATE_REVIEW.md) found lower final success for every teacher in every paired fit when half the corrective examples moved to the next replan. Keep the initial disturbed state as the training input.
 
-The [constrained pushing study](../results/PUSHING_CONSTRAINED_REVIEW.md) and [teacher budget check](../results/PUSHING_CONSTRAINED_RETRY_REVIEW.md) are complete. **Next on Peano**, [refit the affected policies](peano.md#constrained-pushing-policy-refits) with the recovered labels. Hold standard geometry, exact dynamics, H=B=16, K=4 and the evaluation grid fixed. Compare final policy success with full-bank CCIL-MS across every fit and radius.
+The [constrained pushing study](../results/PUSHING_CONSTRAINED_REVIEW.md), [teacher budget check](../results/PUSHING_CONSTRAINED_RETRY_REVIEW.md) and [policy refits](../results/PUSHING_CONSTRAINED_REFIT_REVIEW.md) are complete. At 80 mm/s only two final successes out of 5,880 separated constrained PATCH and CCIL-MS. The [next plans](peano_paths.md) vary the correction length and the demonstrated motion.
 
 | Order | Intervention | Paired control |
 |---|---|---|
 | 1 · Complete | Train from the initial disturbed state and the corrected state four actions later | Compared PATCH, CCIL-MS, Direct and Fixed with their own initial-window controls at equal training budgets |
 | 2 · Complete | Enforce velocity bounds inside PATCH. Vary assisted pulse radius over 0.025, 0.05, 0.08 m/s | Compared ordinary PATCH, constrained PATCH and CCIL-MS at every radius with identical proposals |
-| 2a · Next | Restore the missing starts at a fixed 512-step limit | Compare with CCIL-MS on identical training starts, original constrained PATCH, ordinary PATCH and continued BC |
-| 3 | Add \(H=16,B=12\). Then test \(H=32,B=24\), always \(K=4\) | Include \(H=32,B=16\) with the same new base to separate prediction length from correction length |
-| 4 | Test an S-shaped push, a contact switch, two successive rotations and a narrow passage | Retain the original maneuver. Use a separate single-demo policy per maneuver and report each result |
+| 2a · Complete | Restore the missing starts at a fixed 512-step limit | Compared with CCIL-MS on identical training starts, original constrained PATCH, ordinary PATCH and continued BC |
+| 3 · Ready | Compare B=8,12,16 with H=16 and B=16,24,32 with H=32 at K=4 | Share one base per H. Compare ordinary pose success at B=16 across H |
+| 4 · Ready | Test an S-shaped push, a contact switch, two successive rotations and a narrow passage | Train one policy family per demonstration. Score both ordinary success and safe passage on the original H=32 trajectories |
 
 The [second training window](peano_pushing.md#intermediate-supervision) used the teacher-predicted state at \(K\), the remaining \(B-K\) corrective commands and enough expert suffix to fill \(H\). Both controls and treatments required the extra four commands. For learned teachers, use simulator replay only for auditing. For the passage task, report collision-free final success separately from ordinary pose success.
 
