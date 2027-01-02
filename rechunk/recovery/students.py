@@ -298,6 +298,7 @@ def make_label(cfg, data, model, spec, method, *, key):
             options=Options(**cfg["solver"]),
             source=(X[t], U[t:q], np.asarray(spec["prefix"])),
             state_weights=weights,
+            bounded_max_steps=cfg.get("bounded_max_steps") if method == "constrained" else None,
         )
     cost["solver_seconds"] = res.diagnostics["seconds"]
     meta.update(diagnostics={k: v for k, v in res.diagnostics.items() if k != "trace"})

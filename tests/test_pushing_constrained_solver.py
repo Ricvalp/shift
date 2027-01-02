@@ -1,5 +1,6 @@
 """Invented matrices and mocked solver routing. No dynamics or teacher runs."""
 
+from dataclasses import replace
 from time import perf_counter
 from types import SimpleNamespace
 
@@ -155,3 +156,57 @@ def test_retry_retains_seed_and_both_costs(monkeypatch, failure):
     assert [a["accepted_steps"] for a in attempts] == [0, 1]
     assert attempts[0]["min_slack"] == pytest.approx(0.025)
     assert all(a["seconds"] >= 0 for a in attempts)
+    assert "bounded_progress" not in sys.log and "bounded_max_steps" not in sys.log
+
+
+@pytest.mark.parametrize("cap", [512, 2048])
+@pytest.mark.parametrize("failure", [False, True])
+def test_budget_changes_only_bounded_attempt_and_preserves_progress(monkeypatch, cap, failure):
+    sys = _adapter()
+    original = sys.options = Options(max_steps=128, max_step=0.25, max_retries=8)
+
+    def smooth(system, grid):
+        assert system.options is original
+        system.log.update(
+            trace=[dict(accepted=False, reason="bounds")],
+            accepted_steps=0,
+            rejected_steps=1,
+        )
+        raise Failure("bounds")
+
+    def invented_path(system):
+        assert system.options == replace(original, max_steps=cap)
+        # A rejected trial is not a step. Each accepted trial contributes
+        # exactly one count, despite retaining both half steps.
+        dual = dict(stationarity=0.0, complementarity=0.0, dual_violation=0.0)
+        part = dict(dual, predictor=dict(dual, equality=0.0), after_repair=0.0, slack=0.01)
+        n = cap if failure else 129
+        trace = [dict(accepted=False, reason="step_disagreement")]
+        trace.extend(
+            dict(accepted=True, end=i / (cap + 1 if failure else n), first=part, second=part)
+            for i in range(1, n + 1)
+        )
+        system.log.update(trace=trace, accepted_steps=n, rejected_steps=1)
+        if failure:
+            raise Failure("integration", detail="accepted step limit", s=trace[-1]["end"])
+        return system.expert
+
+    monkeypatch.setattr(bounded, "continuation", smooth)
+    monkeypatch.setattr(bounded, "constrained", invented_path)
+    if failure:
+        with pytest.raises(Failure, match="integration"):
+            bounded.constrained_patch(sys, perf_counter(), bounded_max_steps=cap)
+        assert sys.log["bounded_progress"] == {"128": 128 / (cap + 1), "512": 512 / (cap + 1)}
+    else:
+        result = bounded.constrained_patch(sys, perf_counter(), bounded_max_steps=cap)
+        assert result is sys.expert
+        assert sys.log["bounded_progress"] == {"128": 128 / 129}
+    assert sys.log["bounded_max_steps"] == cap
+    assert sys.options is original
+
+
+@pytest.mark.parametrize("cap", [True, 0, -1, 512.0])
+def test_invalid_retry_budget_rejected_before_first_attempt(monkeypatch, cap):
+    monkeypatch.setattr(bounded, "_attempt", lambda *a, **k: pytest.fail("unexpected solve"))
+    with pytest.raises(ValueError, match="max_steps"):
+        bounded.constrained_patch(_adapter(), perf_counter(), bounded_max_steps=cap)

@@ -1,5 +1,7 @@
 """User-run only. Execute the exact planar pushing plant and both PATCH paths."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -108,6 +110,32 @@ def test_recovery_label_cost_includes_both_attempts_and_keeps_suffix():
     assert [a["reason"] for a in diag["attempts"]] == ["bounds", "ok"]
     for field in ("model_calls", "derivative_calls"):
         assert diag[field] == label["cost"][field] == sum(a[field] for a in diag["attempts"])
+
+
+def test_extended_restart_reproduces_old_cap_then_completes():
+    from rechunk.recovery.students import make_label
+
+    dyn, anchor, query, block, (x, p0, p1) = _case(0.245)
+    # Force at least 256 accepted steps to cover the unit interval. In
+    # free motion the first component reaches its bound before halfway.
+    options = replace(OPTIONS, max_step=1 / 256)
+    cfg = dict(K=4, B=16, H=16, solver=vars(options), geometry="standard")
+    commands = np.vstack((p0, block))
+    data = {"x": dyn.path(x, commands)[None], "u": commands[None]}
+    spec = dict(time=0, id=1, condition="assisted", prefix=p1)
+    original = make_label(cfg, data, dyn, spec, "constrained", key=1)
+    assert not original["accepted"]
+    smooth, stopped = original["diagnostics"]["attempts"]
+    assert stopped["accepted_steps"] == 128 and stopped["detail"]["detail"] == "accepted step limit"
+    extended = make_label(dict(cfg, bounded_max_steps=512), data, dyn, spec, "constrained", key=1)
+    assert extended["accepted"], extended
+    diag = extended["diagnostics"]
+    assert diag["bounded_progress"]["128"] == stopped["detail"]["s"]
+    for key in ("reason", "accepted_steps", "rejected_steps", "model_calls", "derivative_calls"):
+        assert diag["attempts"][0][key] == smooth[key]
+    np.testing.assert_allclose(
+        extended["actions"], _free_motion_solution(dyn, anchor, query, block), rtol=0, atol=1e-8
+    )
 
 
 def test_contact_prefix_and_moving_target_derivative():

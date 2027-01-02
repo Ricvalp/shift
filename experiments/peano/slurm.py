@@ -149,6 +149,10 @@ def submit(root, plan=None):
     resume = plan is None
     if resume:
         plan = state.load(root, check_source=True)
+    if "retry_from" in plan["config"]:
+        from .pushing_retry import check_output
+
+        check_output(Path(plan["config"]["retry_from"]), root)
     _environment(plan)
     tracking = (ROOT / "runs" / "tracking").resolve()
     if root.is_relative_to(tracking) or tracking.is_relative_to(root) or "%" in str(root):

@@ -344,9 +344,12 @@ def correct(
     source=None,
     options=_DEFAULT_OPTIONS,
     state_weights=None,
+    bounded_max_steps=None,
 ):
     if method not in {"direct", "fixed", "lift", "constrained"}:
         raise ValueError(method)
+    if bounded_max_steps is not None and method != "constrained":
+        raise ValueError("A bounded restart budget requires constrained PATCH")
     begin = perf_counter()
     log = {}
     try:
@@ -365,7 +368,7 @@ def correct(
             )
             log = system.log
             if method == "constrained":
-                v = constrained_patch(system, begin)
+                v = constrained_patch(system, begin, bounded_max_steps=bounded_max_steps)
             elif method == "direct":
                 v = projection(system)
             else:

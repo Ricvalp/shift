@@ -93,7 +93,7 @@ def session(mode, task, out, group, stage, config, *, replay=False):
                 mode=mode,
                 dir=str(directory),
                 job_type=task,
-                name=f"{name}-{stage}-s{config['seed']}",
+                name=config.get("run_name") or f"{name}-{stage}-s{config['seed']}",
                 id=uuid.uuid4().hex,
                 reinit="create_new",
                 force=mode == "online",

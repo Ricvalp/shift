@@ -205,6 +205,42 @@ python -m experiments.peano status "$run" --verify && cat "$run/report/report.md
 
 Use the [resume procedure](#3-monitor-verify-and-resume) for interruptions. Preserve the same checkout and environment until the run completes.
 
+## Constrained pushing step budget
+
+Use the completed full constrained run as a read-only source. This diagnostic asks how many more training labels constrained PATCH can generate at a higher integration budget, and how much extra solver work it takes. It runs on CPUs and stops before policy training.
+
+On the Peano login node, run this once.
+
+```bash
+(
+  set -e
+  cd ~/shift
+  git pull --ff-only --no-recurse-submodules origin master
+  module load slurm/slurm/25.05
+  source .venv/bin/activate
+  export WANDB_PROJECT=shift
+
+  python -m experiments.peano submit pushing \
+    --profile full \
+    --retry-from runs/peano/pushing-constrained \
+    --out runs/peano/pushing-constrained-retry \
+    --cpu-workers 12 --max-parallel 4 \
+    --wandb online
+)
+```
+
+For a read-only preview, replace `submit` with `plan` and omit the `--out` line. The first job verifies the original files and freezes the selected inputs. Each selected correction restarts with a limit of 512 accepted bounded steps. Only cases that exhaust this budget restart at 2,048. A skipped case still gets a receipt in the second array. The original 47 step-limit failures give 96 tasks in 10 Slurm array elements, with up to 48 concurrent solves. If interrupted, [resume](#3-monitor-verify-and-resume) the new retry directory.
+
+After completion, verify the run and review the report.
+
+```bash
+cd ~/shift
+run=runs/peano/pushing-constrained-retry
+.venv/bin/python -m experiments.peano status "$run" --verify && cat "$run/report/report.md"
+```
+
+Check `report/summary.csv` for newly accepted labels, coverage over the full bank and solver costs at each radius. Inspect `report/seeds.csv` and `report/attempts.csv` for individual fits and proposals. In the W&B group beginning with `peano-pushing-retry-`, see `budget/` for the same comparisons and `motion/` for one predetermined example per radius. Local replays are in `report/motion.html`. Review the gain before deciding whether to retrain any affected policies.
+
 ## 5. Confirm separately
 
 Freeze the analysis before looking at new confirmation outcomes. For pendulum, submit the [five independent banks](peano_pendulum.md) and use the documented `pendulum_combine` command. The primary evidence is the paired difference across banks. The development bank stays out.

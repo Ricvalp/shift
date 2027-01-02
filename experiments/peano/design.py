@@ -39,6 +39,10 @@ def _unique(values, what):
 
 def configuration(a):
     confirm = a.confirm
+    if a.retry_from is not None:
+        from . import pushing_retry
+
+        return pushing_retry.configuration(a)
     if a.constrained and (a.study != "pushing" or a.intermediate or confirm):
         raise ValueError("--constrained is a separate pushing study at K=4")
     if a.intermediate and a.study != "pushing":
@@ -98,6 +102,10 @@ def configuration(a):
 
 
 def graph(config):
+    if "retry_from" in config:
+        from . import pushing_retry
+
+        return pushing_retry.graph(config)
     if config["study"] == "pendulum":
         from . import pendulum
 

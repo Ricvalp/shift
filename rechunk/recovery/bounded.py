@@ -5,6 +5,7 @@ from this fixed unit in pendulum studies. Jacobians and box QPs operate
 on flattened commands, dynamics and projection use shape (B, action_dim).
 """
 
+from dataclasses import replace
 from time import perf_counter
 
 import numpy as np
@@ -169,6 +170,7 @@ def _path_diagnostics(sys, bounded):
         log.update(entries=0, releases=0, repairs=0)
     rejected = {}
     maxima = {}
+    accepted = 0
     for trial in log["trace"]:
         if not trial["accepted"]:
             reason = trial.get("reason")
@@ -176,6 +178,11 @@ def _path_diagnostics(sys, bounded):
                 rejected[reason] = rejected.get(reason, 0) + 1
             continue
         if bounded:
+            accepted += 1
+            if "bounded_progress" in log and accepted in (128, 512):
+                # One accepted step retains both half steps. The cap applies
+                # at the common end of the pair, before attempting another.
+                log["bounded_progress"][str(accepted)] = float(trial["end"])
             for part in (trial["first"], trial["second"]):
                 slack = min(slack, part["slack"])
                 # The downstream journal omits large per-trial traces. Retain
@@ -241,7 +248,7 @@ def _attempt(sys, begin, *, bounded):
         )
 
 
-def constrained_patch(sys, begin):
+def constrained_patch(sys, begin, *, bounded_max_steps=None):
     """Use ordinary PATCH until a terminal bound rejection warrants a restart.
 
     Only a final RK trial rejected for a box violation qualifies. Earlier
@@ -249,8 +256,15 @@ def constrained_patch(sys, begin):
     The second attempt starts at the same expert and uses the same prefix,
     rank convention, metric and terminal target. Its numerical integrator
     changes to step doubling with box-constrained prediction and projection.
+    A budget override applies only to the second attempt. When requested,
+    bounded_progress maps reached step counts "128" and "512" to their s.
     """
     log = sys.log
+    original = sys.options
+    retry = original
+    if bounded_max_steps is not None:
+        retry = replace(original, max_steps=bounded_max_steps)
+        log.update(bounded_max_steps=bounded_max_steps, bounded_progress={})
     log.update(
         bounded_attempted=False,
         bounded_failure=None,
@@ -266,4 +280,8 @@ def constrained_patch(sys, begin):
         if err.reason != "bounds" or not trace or trace[-1].get("reason") != "bounds":
             raise
     log["bounded_attempted"] = True
-    return _attempt(sys, perf_counter(), bounded=True)
+    sys.options = retry
+    try:
+        return _attempt(sys, perf_counter(), bounded=True)
+    finally:
+        sys.options = original

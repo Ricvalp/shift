@@ -36,6 +36,12 @@ def parser():
             help="Pushing: compare constrained PATCH, PATCH and CCIL-MS at three training radii",
         )
         p.add_argument(
+            "--retry-from",
+            type=Path,
+            metavar="RUN",
+            help="Retry capped corrections from full constrained pushing at 512 and 2048 steps",
+        )
+        p.add_argument(
             "--intermediate",
             action="store_true",
             help="Pushing: compare repeating the initial correction with teaching the next replan",

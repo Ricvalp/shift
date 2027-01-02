@@ -28,7 +28,9 @@ def _configure(config):
 
 def _one(root, config, task, parents):
     _configure(config)
-    if config["study"] == "pendulum":
+    if "retry_from" in config:
+        from .pushing_retry import run
+    elif config["study"] == "pendulum":
         from .pendulum import run
     elif task["stage"] == "report":
         from .pushing_report import run
